@@ -309,7 +309,107 @@ function createInnerPageTexture(side = 'right', illustration = null) {
   ctx.lineTo(W - 96, 92);
   ctx.stroke();
 
-  if (side === 'left' && illustration) {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+
+  if (side === 'left' && illustration?.boulderImg && illustration?.bodyImg) {
+    const { boulderImg, bodyImg } = illustration;
+    const basePaperCanvas = document.createElement('canvas');
+    basePaperCanvas.width = W;
+    basePaperCanvas.height = H;
+    basePaperCanvas.getContext('2d').drawImage(canvas, 0, 0);
+
+    const ILL_W = 784;
+    const ILL_H = 564;
+    const scale = (W - 160) / ILL_W;
+    const ox = (W - ILL_W * scale) * 0.5;
+    const oy = (H - ILL_H * scale) * 0.48;
+
+    // Slope line in illustration coordinates: y = m*x + b
+    const SLOPE_M = -0.4514;
+    const SLOPE_B = 556.06;
+    const slopeNorm = Math.hypot(1, SLOPE_M);
+    const dirX = 1 / slopeNorm;
+    const dirY = SLOPE_M / slopeNorm;
+
+    const BOULDER_CX = 601;
+    const BOULDER_CY = 146;
+    const HIND_PIVOT_X = 176;
+    const HIND_PIVOT_Y = 476;
+
+    const drawAnimatedFrame = (elapsed = 0) => {
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.drawImage(basePaperCanvas, 0, 0);
+
+      ctx.translate(ox, oy);
+      ctx.scale(scale, scale);
+
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.globalAlpha = 0.88;
+
+      // 1. Slope line + subtle endless-treadmill ground ticks sliding down-left
+      ctx.strokeStyle = '#252320';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(24, SLOPE_M * 24 + SLOPE_B);
+      ctx.lineTo(758, SLOPE_M * 758 + SLOPE_B);
+      ctx.stroke();
+
+      const tickSpan = 680;
+      const tickOffset = (elapsed * 64) % tickSpan;
+      for (let i = 0; i < 4; i++) {
+        const u = ((tickSpan - tickOffset + i * (tickSpan / 4)) % tickSpan) / tickSpan;
+        const tx = 44 + u * tickSpan;
+        const ty = SLOPE_M * tx + SLOPE_B + 7;
+        const edgeFade = Math.sin(u * Math.PI);
+        ctx.save();
+        ctx.globalAlpha = 0.55 * edgeFade;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(tx - 6, ty - SLOPE_M * 6);
+        ctx.lineTo(tx + 6, ty + SLOPE_M * 6);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 2. Rhythmic Sisyphus push cycle
+      const pushPhase = elapsed * 2.7;
+      const pushWave = Math.sin(pushPhase);
+      const pushPulse = Math.max(0, pushWave);
+
+      // Boulder rotates continuously clockwise with a slight surge on each push
+      const boulderAngle = elapsed * 0.52 + pushWave * 0.045;
+      const boulderShift = pushPulse * 2.2;
+      ctx.save();
+      ctx.translate(BOULDER_CX + dirX * boulderShift, BOULDER_CY + dirY * boulderShift);
+      ctx.rotate(boulderAngle);
+      ctx.drawImage(boulderImg, -boulderImg.naturalWidth * 0.5, -boulderImg.naturalHeight * 0.5);
+      ctx.restore();
+
+      // Grasshopper leans & surges along the slope with subtle squash-and-stretch effort
+      const stride = pushWave * 3.8;
+      const tilt = pushWave * 0.022;
+      const squashY = 1 - pushPulse * 0.018;
+      const stretchX = 1 + pushPulse * 0.012;
+      ctx.save();
+      ctx.translate(HIND_PIVOT_X + dirX * stride, HIND_PIVOT_Y + dirY * stride);
+      ctx.rotate(tilt);
+      ctx.scale(stretchX, squashY);
+      ctx.translate(-HIND_PIVOT_X, -HIND_PIVOT_Y);
+      ctx.drawImage(bodyImg, 0, 0);
+      ctx.restore();
+
+      ctx.restore();
+      tex.needsUpdate = true;
+    };
+
+    drawAnimatedFrame(0);
+    tex.userData.updateIllustration = drawAnimatedFrame;
+  } else if (side === 'left' && illustration) {
     const drawW = W - 160;
     const drawH = drawW * (illustration.naturalHeight / illustration.naturalWidth);
     const drawX = (W - drawW) * 0.5;
@@ -321,9 +421,6 @@ function createInnerPageTexture(side = 'right', illustration = null) {
     ctx.restore();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
   return tex;
 }
 
@@ -336,9 +433,10 @@ function createInnerPageTexture(side = 'right', illustration = null) {
 async function createHardcoverBook() {
   const texLoader = new THREE.TextureLoader();
   const imgLoader = new THREE.ImageLoader();
-  const [coverTex, leftIllustration] = await Promise.all([
+  const [coverTex, boulderImg, bodyImg] = await Promise.all([
     texLoader.loadAsync('./assets/book/grasshopper-cover.jpg'),
-    imgLoader.loadAsync('./assets/book/sisyphus-grasshopper.png'),
+    imgLoader.loadAsync('./assets/book/sisyphus-boulder.png'),
+    imgLoader.loadAsync('./assets/book/sisyphus-grasshopper-body.png'),
   ]);
   coverTex.colorSpace = THREE.SRGBColorSpace;
   coverTex.anisotropy = 8;
@@ -348,7 +446,7 @@ async function createHardcoverBook() {
   const backTex = createBackCoverTexture();
   const topPageTex = createPageEdgeTexture(true);
   const sidePageTex = createPageEdgeTexture(false);
-  const leftInnerPageTex = createInnerPageTexture('left', leftIllustration);
+  const leftInnerPageTex = createInnerPageTexture('left', { boulderImg, bodyImg });
   const rightInnerPageTex = createInnerPageTexture('right');
 
   const root = new THREE.Group();
@@ -651,7 +749,16 @@ async function createHardcoverBook() {
     root.add(band);
   }
 
-  return { root, frontCoverHinge, turnPages, gutterBridge };
+  let lastPageAnimTime = -1;
+  const updateLeftPageAnimation = (elapsed) => {
+    if (!leftInnerPageTex.userData?.updateIllustration) return;
+    if (lastPageAnimTime < 0 || elapsed - lastPageAnimTime >= 1 / 24) {
+      lastPageAnimTime = elapsed;
+      leftInnerPageTex.userData.updateIllustration(elapsed);
+    }
+  };
+
+  return { root, frontCoverHinge, turnPages, gutterBridge, updateLeftPageAnimation };
 }
 
 /**
@@ -1425,6 +1532,9 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       frontCoverHinge.rotation.y = state.openAngle;
       const openProgress = Math.max(0, Math.min(1, state.openAngle / BOOK_OPEN_ANGLE));
       gutterBridge.visible = openProgress > 0.62;
+      if (openProgress > 0.08) {
+        bookParts.updateLeftPageAnimation(elapsed);
+      }
       const pagesMoving = openProgress > 0.03 && openProgress < 0.97;
       for (let i = 0; i < turnPages.length; i++) {
         const tp = turnPages[i];

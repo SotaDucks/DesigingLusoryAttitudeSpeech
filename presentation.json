@@ -288,8 +288,8 @@
       "textLayout": [
         {
           "kind": "text",
-          "text": "玩游戏，就是自愿尝试\n克服不必要的障碍",
-          "markup": "玩游戏，就是自愿尝试<div>克服不必要的障碍</div>",
+          "text": "玩游戏，就是自愿尝试\n克服不必要的障碍！",
+          "markup": "玩游戏，就是自愿尝试<div>克服不必要的障碍！</div>",
           "xPct": 48.07812291383743,
           "yPct": 18.854271548204242,
           "widthVw": 20.234374701976776,
@@ -348,10 +348,10 @@
         },
         {
           "kind": "text",
-          "text": "— Bernard Suits.",
-          "markup": "<div>— Bernard Suits.</div>",
-          "xPct": 60.26560980081558,
-          "yPct": 59.627419953913794,
+          "text": "— Bernard Suits",
+          "markup": "<div>— Bernard Suits</div>",
+          "xPct": 61.39841991662979,
+          "yPct": 59.95294906600687,
           "widthVw": null,
           "heightVh": 4.1022392886094865,
           "fontFamily": "jakarta",
@@ -379,5 +379,5 @@
       ]
     }
   },
-  "revision": "be62e23e-5ed8-48b7-ab81-57ee43fa1099"
+  "revision": "626c85ca-c83a-4519-b719-d521e20bd889"
 }
