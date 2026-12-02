@@ -1,0 +1,640 @@
+import * as THREE from 'three';
+import { createAtmosphere } from './atmosphere.js';
+import { createBookAct } from './book-act.js';
+import { createEditableTextLayer, isTypingTarget } from './editable-text.js';
+import { createEnvironment } from './environment.js';
+import { createGameBoy } from './gameboy.js';
+import { loadGrasshopper } from './grasshopper.js';
+import { LAND_PAL, LAND_U, SHADOW_LAYER, bakeLandTextures, srgbVec3 } from './land-core.js';
+import { createTiltShiftPost } from './postprocess.js';
+import { openPresentationStore } from './presentation-store.js';
+import { createTextPanel } from './text-panel.js';
+import { createTuningPanel } from './tuning-panel.js';
+import { damp, fbm2D, getTerrainHeight } from './utils.js';
+
+// =========================================================
+// Per-Act Registry (extensible to Act 3, Act 4, ... with full parameter isolation)
+// =========================================================
+const ACTS = [
+  { id: '1', label: '第 1 幕', defaultSceneOverrides: {} },
+  { id: '2', label: '第 2 幕', inheritFromActId: '1', defaultSceneOverrides: { scrimOpacity: 0 } },
+  { id: '3', label: '第 3 幕', inheritFromActId: '2', defaultSceneOverrides: {} },
+];
+
+const presentation = await openPresentationStore();
+const coverOverlay = document.getElementById('cover-overlay');
+const scrimEl = document.querySelector('.editorial-scrim');
+
+let currentActIndex = 0;
+let currentActId = ACTS[0].id;
+let bookAct = null;
+let textSwapTimer = null;
+
+function getActBaseScene(actDef, fallbackScene) {
+  if (actDef.inheritFromActId) {
+    const parentSaved = presentation.getAct(actDef.inheritFromActId).scene;
+    if (parentSaved) return parentSaved;
+    const parentDef = ACTS.find(a => a.id === actDef.inheritFromActId);
+    if (parentDef) return getActBaseScene(parentDef, fallbackScene);
+  }
+  return fallbackScene;
+}
+
+function getActDefaults(actDef, fallbackScene) {
+  const baseScene = getActBaseScene(actDef, fallbackScene);
+  return {
+    scene: { ...baseScene, ...actDef.defaultSceneOverrides },
+    textLayout: actDef.id === '1' ? undefined : [],
+  };
+}
+
+function getActSavedOrDefault(actDef, fallbackScene) {
+  const saved = presentation.getAct(actDef.id);
+  const defaults = getActDefaults(actDef, fallbackScene);
+  return {
+    scene: saved.scene ?? defaults.scene,
+    textLayout: saved.textLayout ?? defaults.textLayout,
+    sceneDefaults: defaults.scene,
+  };
+}
+
+const act1Data = presentation.getAct('1');
+const editableText = createEditableTextLayer(coverOverlay, {
+  initialActId: '1',
+  initialLayout: act1Data.textLayout,
+  onSave: (layout, actId) => presentation.saveAct(actId, 'textLayout', layout),
+});
+const textPanel = createTextPanel(editableText);
+textPanel.setActLabel(ACTS[0].label);
+
+const roamKeys = new Set();
+const ROAM_KEY_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyZ', 'KeyX', 'KeyC', 'KeyV']);
+let roamShift = false;
+
+let applySceneParams;
+const tuningPanel = createTuningPanel({
+  initialActId: '1',
+  initialActLabel: ACTS[0].label,
+  initialParams: act1Data.scene,
+  onApply: params => applySceneParams?.(params),
+  onSave: (params, actId) => presentation.saveAct(actId, 'scene', params),
+  onRoamChange: active => {
+    if (!active) {
+      roamKeys.clear();
+      roamShift = false;
+    }
+  },
+});
+presentation.connectStatus(document.querySelectorAll('[data-project-save-status]'));
+
+// Persist isolated per-act defaults for every registered act (without overwriting existing saved edits)
+const act1ResolvedScene = tuningPanel.get();
+presentation.initializeAct('1', {
+  scene: act1ResolvedScene,
+  textLayout: editableText.getView().items,
+});
+for (let i = 1; i < ACTS.length; i++) {
+  const actDef = ACTS[i];
+  const defaults = getActDefaults(actDef, act1ResolvedScene);
+  presentation.initializeAct(actDef.id, defaults);
+}
+
+document.body.dataset.act = currentActId;
+
+function setActIndex(nextIndex) {
+  const clamped = Math.max(0, Math.min(ACTS.length - 1, nextIndex));
+  if (clamped === currentActIndex) return;
+  if (tuningPanel.isRoaming()) {
+    tuningPanel.setRoaming(false);
+  }
+  const prevHasText = editableText.getView().items.length > 0;
+  currentActIndex = clamped;
+  const actDef = ACTS[currentActIndex];
+  currentActId = actDef.id;
+
+  document.body.dataset.act = currentActId;
+  document.body.classList.toggle('is-act-2', currentActId === '2');
+  document.body.classList.toggle('is-act-3', currentActId === '3');
+
+  // Switch Scene Studio to the target act's completely isolated scene parameters
+  const act1SceneNow = presentation.getAct('1').scene ?? act1ResolvedScene;
+  const nextData = getActSavedOrDefault(actDef, act1SceneNow);
+  tuningPanel.setActParams(actDef.id, nextData.scene, {
+    label: actDef.label,
+    defaults: nextData.sceneDefaults,
+  });
+  textPanel.setActLabel(actDef.label);
+
+  // Smoothly transition the text layer to the target act's isolated textLayout
+  clearTimeout(textSwapTimer);
+  editableText.deselectAll();
+  const applyTargetText = () => {
+    textSwapTimer = null;
+    editableText.setActLayout(actDef.id, nextData.textLayout, {
+      fallbackToDefaults: actDef.id === '1',
+    });
+    requestAnimationFrame(() => {
+      coverOverlay.classList.remove('is-act-switching');
+    });
+  };
+
+  if (prevHasText) {
+    coverOverlay.classList.add('is-act-switching');
+    textSwapTimer = setTimeout(applyTargetText, 340);
+  } else {
+    coverOverlay.classList.add('is-act-switching');
+    applyTargetText();
+  }
+
+  // Trigger act-specific 3D choreography (Act 1: hidden, Act 2: closed propped, Act 3: opened propped)
+  bookAct?.setTargetAct(Number(currentActId));
+}
+
+window.lusoryPresentation = {
+  acts: ACTS,
+  getActId: () => currentActId,
+  goToAct(actId) {
+    const idx = ACTS.findIndex(a => a.id === String(actId));
+    if (idx !== -1) setActIndex(idx);
+  },
+};
+
+window.addEventListener('keydown', event => {
+  if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') roamShift = true;
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || editableText.isEditing()) return;
+
+  // Camera Roam Mode takes priority over S/T/Escape shortcuts so WASD translates cleanly
+  if (tuningPanel.isRoaming()) {
+    if (event.code === 'Escape') {
+      event.preventDefault();
+      tuningPanel.setRoaming(false);
+      return;
+    }
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && !isTypingTarget(event.target)) {
+      if (ROAM_KEY_CODES.has(event.code)) {
+        event.preventDefault();
+        roamKeys.add(event.code);
+        return;
+      }
+    }
+  }
+
+  if (event.code === 'Escape') {
+    const panel = textPanel.isOpen() ? textPanel : tuningPanel;
+    if (panel.isOpen()) {
+      event.preventDefault();
+      panel.close();
+    }
+    return;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || isTypingTarget(event.target)) return;
+
+  // Slide navigation: ArrowRight, PageDown, or Space -> next act; ArrowLeft or PageUp -> previous act
+  if (event.code === 'ArrowRight' || event.code === 'PageDown' || event.code === 'Space') {
+    if (
+      event.code === 'Space' &&
+      event.target instanceof HTMLElement &&
+      event.target.closest('button, a, summary, input, select, textarea, #text-drawer, #tuning-drawer')
+    ) {
+      return;
+    }
+    event.preventDefault();
+    setActIndex(currentActIndex + 1);
+    return;
+  }
+  if (event.code === 'ArrowLeft' || event.code === 'PageUp') {
+    event.preventDefault();
+    setActIndex(currentActIndex - 1);
+    return;
+  }
+
+  if (event.code === 'KeyS') {
+    event.preventDefault();
+    textPanel.close();
+    tuningPanel.toggle();
+  } else if (event.code === 'KeyT') {
+    event.preventDefault();
+    tuningPanel.close();
+    textPanel.toggle();
+  }
+});
+
+window.addEventListener('keyup', event => {
+  if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') roamShift = false;
+  roamKeys.delete(event.code);
+});
+
+window.addEventListener('blur', () => {
+  roamKeys.clear();
+  roamShift = false;
+});
+
+/**
+ * Enables the custom land shadow layer on every solid shadow-casting mesh in an object tree.
+ */
+function enableHeroShadowLayer(root) {
+  root.traverse((child) => {
+    if (child.isMesh && child.castShadow) {
+      child.layers.enable(SHADOW_LAYER);
+    }
+  });
+}
+
+/**
+ * Designing Lusory Attitude — Interactive 3D Presentation Cover
+ * Coordinates Three.js renderer, BotW-inspired sky/clouds/terrain/GPU grass/foliage,
+ * 3D Tilt-Shift Miniature Photography post-processor (SSAO + optical bokeh DOF),
+ * classic DMG-01 Game Boy, articulated Grasshopper FBX rig, and interactive grass parting.
+ */
+async function init() {
+  const container = document.getElementById('scene-container');
+
+  // 1. Renderer — crisp AA, cinematic ACES tone mapping for PBR heroes, soft PCF shadows
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    powerPreference: 'high-performance',
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  container.appendChild(renderer.domElement);
+
+  // 2. Scene & Macro-Lens Perspective Camera (35° FOV, extended far plane for distant mountains & sky)
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(
+    35,
+    window.innerWidth / window.innerHeight,
+    0.1,
+    900
+  );
+
+  // 3. Bake procedural tileable sward & rock textures on the GPU once at startup
+  const landTextures = bakeLandTextures(renderer);
+
+  // 4. Atmosphere: BotW cerulean sky dome, drifting cumulus clouds, crisp daylight & custom shadow pass
+  const atmosphere = createAtmosphere(scene, renderer);
+
+  // 5. Open-world rolling terrain, distant eroded mountains, multi-LOD GPU grass, oaks, pines & mossy stones
+  const environment = createEnvironment(landTextures);
+  scene.add(environment.group);
+
+  // 6. Classic DMG-01 Game Boy planted vertically & reclined in the right-center meadow
+  const gameboy = createGameBoy();
+  enableHeroShadowLayer(gameboy.group);
+  scene.add(gameboy.group);
+
+  // 7. Load, articulate & pose user's `grasshopper.fbx` playing the Game Boy
+  let grasshopper = null;
+  try {
+    grasshopper = await loadGrasshopper(gameboy, atmosphere.sunDirection);
+    enableHeroShadowLayer(grasshopper.group);
+    scene.add(grasshopper.group);
+
+    // 7b. Act 2: Two carrier grasshoppers + hardcover "The Grasshopper: Games, Life and Utopia"
+    bookAct = await createBookAct(
+      grasshopper.assets,
+      grasshopper.worldScale,
+      () => grasshopper.glanceLeft(1.6)
+    );
+    enableHeroShadowLayer(bookAct.group);
+    scene.add(bookAct.group);
+    if (Number(currentActId) >= 2) {
+      bookAct.setTargetAct(Number(currentActId));
+    }
+  } catch (err) {
+    console.error('Failed to load grasshopper.fbx or Act 2 book:', err);
+  }
+
+  // 8. Cinema-grade 3D Tilt-Shift Miniature Photography Post-Processor (SSAO + Linear Optical Bokeh DOF)
+  const post = createTiltShiftPost(renderer, scene, camera);
+
+  // Reveal scene smoothly once assets are initialized
+  requestAnimationFrame(() => {
+    document.body.classList.remove('is-loading');
+  });
+
+  // =========================================================
+  // Cover Camera, Per-Act Roam Offset/Rotation & Mouse Parallax
+  // =========================================================
+  const coverCameraPosition = new THREE.Vector3(-0.78, 2.32, 6.55);
+  const coverCameraTarget = new THREE.Vector3(0.08, 1.56, -0.14);
+  const baseLookOffset = new THREE.Vector3().subVectors(coverCameraTarget, coverCameraPosition);
+  const baseLookDist = baseLookOffset.length();
+  const baseLookYaw = Math.atan2(baseLookOffset.x, baseLookOffset.z);
+  const baseLookPitch = Math.asin(THREE.MathUtils.clamp(baseLookOffset.y / baseLookDist, -1, 1));
+
+  const cameraOffset = new THREE.Vector3(0, 0, 0);
+  let cameraYawOffset = 0;
+  let cameraPitchOffset = 0;
+  const roamFwdXZ = new THREE.Vector3();
+  const roamRightXZ = new THREE.Vector3();
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  let baseCameraFov = 35.0;
+  let userParallaxScale = 1.0;
+  let cameraNoiseStrength = 0.35;
+
+  function computeLookTargetFromOffsets(posVec, yawOff, pitchOff, outTarget) {
+    const yaw = baseLookYaw + yawOff;
+    const pitch = THREE.MathUtils.clamp(baseLookPitch + pitchOff, -1.25, 1.25);
+    const cp = Math.cos(pitch);
+    outTarget.set(
+      posVec.x + cp * Math.sin(yaw) * baseLookDist,
+      posVec.y + Math.sin(pitch) * baseLookDist,
+      posVec.z + cp * Math.cos(yaw) * baseLookDist
+    );
+    return outTarget;
+  }
+
+  const initialSceneParams = tuningPanel.get();
+  cameraOffset.set(
+    initialSceneParams.cameraOffsetX || 0,
+    initialSceneParams.cameraOffsetY || 0,
+    initialSceneParams.cameraOffsetZ || 0
+  );
+  cameraYawOffset = initialSceneParams.cameraYawOffset || 0;
+  cameraPitchOffset = initialSceneParams.cameraPitchOffset || 0;
+  const currentCamPos = coverCameraPosition.clone().add(cameraOffset);
+  const currentLookAt = computeLookTargetFromOffsets(currentCamPos, cameraYawOffset, cameraPitchOffset, new THREE.Vector3());
+  camera.position.copy(currentCamPos);
+  camera.lookAt(currentLookAt);
+
+  // Normalized mouse coordinates [-1..1] for parallax and meadow cursor parting
+  const pointer = {
+    targetX: 0,
+    targetY: 0,
+    smoothX: 0,
+    smoothY: 0,
+    active: false,
+    pushStrength: 0,
+  };
+
+  window.addEventListener('pointermove', (e) => {
+    pointer.targetX = (e.clientX / window.innerWidth) * 2 - 1;
+    pointer.targetY = -((e.clientY / window.innerHeight) * 2 - 1);
+    pointer.active = true;
+  });
+
+  window.addEventListener('pointerleave', () => {
+    pointer.targetX = 0;
+    pointer.targetY = 0;
+    pointer.active = false;
+  });
+
+  // Interactive delight: clicking directly on the 3D Grasshopper or Game Boy triggers a playful tap!
+  const raycaster = new THREE.Raycaster();
+  const clickNDC = new THREE.Vector2();
+  const hoverNDC = new THREE.Vector2();
+  const hoverRay = new THREE.Raycaster();
+  const pushPos = new THREE.Vector3(0, -999, 0);
+
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    clickNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+    clickNDC.y = -((e.clientY / window.innerHeight) * 2 - 1);
+    raycaster.setFromCamera(clickNDC, camera);
+    if (bookAct?.isActive()) {
+      const bookHits = raycaster.intersectObject(bookAct.group, true);
+      if (bookHits.length > 0) {
+        bookAct.triggerStrainJolt();
+        return;
+      }
+    }
+    const interactables = grasshopper ? [gameboy.group, grasshopper.group] : [gameboy.group];
+    const hits = raycaster.intersectObjects(interactables, true);
+    if (hits.length > 0 && grasshopper) {
+      grasshopper.triggerTap();
+    }
+  });
+
+  function applyCameraFov() {
+    const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+    camera.aspect = aspect;
+    camera.fov = aspect < 1.15 ? Math.min(62, baseCameraFov + 9) : baseCameraFov;
+    camera.updateProjectionMatrix();
+  }
+
+  applySceneParams = p => {
+    // Grass Meadow
+    LAND_U.uGrassHeightScale.value = p.grassHeightScale;
+    LAND_U.uGrassWidthScale.value = p.grassWidthScale;
+    LAND_U.uGrassDensityScale.value = p.grassDensity;
+    LAND_U.uGrassClumpAmt.value = p.grassClump;
+    LAND_U.uWind.value = p.grassWind;
+    LAND_U.uGrassGustGlow.value = p.grassGustGlow;
+    LAND_U.uGrassBacklight.value = p.grassBacklight;
+    LAND_PAL.root.copy(srgbVec3(p.grassRootColor));
+    LAND_PAL.mid.copy(srgbVec3(p.grassMidColor));
+    LAND_PAL.tipA.copy(srgbVec3(p.grassTipAColor));
+    LAND_PAL.tipB.copy(srgbVec3(p.grassTipBColor));
+
+    // Sky, Clouds, Sun & Aerial Atmosphere
+    atmosphere.setSkyColors(p.skyZenithColor, p.skyHorizonColor);
+    LAND_U.uCloudCover.value = p.cloudCover;
+    LAND_U.uCloudSpeed.value = p.cloudSpeed;
+    LAND_U.uGlare.value = p.sunGlare;
+    atmosphere.setSunAngles(p.sunElevation, p.sunAzimuth);
+    atmosphere.setSunAppearance(p.sunColor, p.sunIntensity);
+    LAND_U.uFogDensity.value = p.fogDensity;
+    LAND_U.uHazeFar.value = p.hazeFar;
+    LAND_U.uVFog.value.set(p.valleyFogHeight, 6.5, p.valleyFogDensity);
+
+    // Stylization & Shade Tint
+    LAND_U.uToon.value = p.toonStrength;
+    LAND_U.uShadeTint.value.copy(srgbVec3(p.shadeTintColor));
+
+    // Tilt-Shift Lens DOF, Contact SSAO & Color Grading
+    post.setOptions(p);
+    cameraNoiseStrength = p.cameraNoise;
+
+    // Camera & Scene Framing
+    baseCameraFov = p.cameraFov;
+    applyCameraFov();
+    cameraOffset.set(p.cameraOffsetX || 0, p.cameraOffsetY || 0, p.cameraOffsetZ || 0);
+    cameraYawOffset = p.cameraYawOffset || 0;
+    cameraPitchOffset = p.cameraPitchOffset || 0;
+    userParallaxScale = p.parallaxStrength;
+    environment.setTreesVisible(p.treesVisible);
+    environment.setRocksVisible(p.rocksVisible);
+    scrimEl.style.opacity = String(p.scrimOpacity);
+  };
+  applySceneParams(tuningPanel.get());
+
+  // Responsive Resize
+  function handleResize() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    applyCameraFov();
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h);
+    atmosphere.onResize();
+    post.resize();
+  }
+  window.addEventListener('resize', handleResize);
+  handleResize();
+
+  // Lightweight raymarch onto analytical terrain for smooth cursor grass parting
+  function updateCursorGrassPush(dt) {
+    let hit = false;
+    if (pointer.active && !tuningPanel.isOpen() && !textPanel.isOpen() && !document.body.classList.contains('is-manipulating-text')) {
+      hoverNDC.set(pointer.targetX, pointer.targetY);
+      hoverRay.setFromCamera(hoverNDC, camera);
+      const o = hoverRay.ray.origin;
+      const d = hoverRay.ray.direction;
+      if (d.y < -0.02) {
+        let prevT = 0.5;
+        let prevDiff = o.y + d.y * prevT - getTerrainHeight(o.x + d.x * prevT, o.z + d.z * prevT);
+        for (let t = 1.0; t <= 16.0; t += 0.75) {
+          const px = o.x + d.x * t;
+          const py = o.y + d.y * t;
+          const pz = o.z + d.z * t;
+          const diff = py - getTerrainHeight(px, pz);
+          if (diff <= 0 && prevDiff > 0) {
+            const frac = prevDiff / Math.max(prevDiff - diff, 1e-4);
+            const hitT = prevT + (t - prevT) * frac;
+            const hx = o.x + d.x * hitT;
+            const hz = o.z + d.z * hitT;
+            pushPos.x = damp(pushPos.x, hx, 12, dt);
+            pushPos.z = damp(pushPos.z, hz, 12, dt);
+            pushPos.y = getTerrainHeight(pushPos.x, pushPos.z);
+            hit = true;
+            break;
+          }
+          prevT = t;
+          prevDiff = diff;
+        }
+      }
+    }
+    pointer.pushStrength = damp(pointer.pushStrength, hit ? 0.55 : 0, hit ? 8 : 4, dt);
+    environment.pushUniform.set(pushPos.x, pushPos.y, pushPos.z, pointer.pushStrength);
+  }
+
+  // =========================================================
+  // Main 60 FPS Animation Loop
+  // =========================================================
+  const clock = new THREE.Clock();
+  const desiredPos = new THREE.Vector3();
+  const desiredTarget = new THREE.Vector3();
+
+  function animate() {
+    requestAnimationFrame(animate);
+
+    const dt = Math.min(clock.getDelta(), 0.05);
+    const elapsed = clock.elapsedTime;
+
+    // Live WASD (+ QE) translation & ZX/CV rotation in Roam Mode
+    const isRoamingNow = tuningPanel.isRoaming();
+    if (isRoamingNow && roamKeys.size > 0) {
+      const moveFwd = (roamKeys.has('KeyW') ? 1 : 0) - (roamKeys.has('KeyS') ? 1 : 0);
+      const moveRight = (roamKeys.has('KeyD') ? 1 : 0) - (roamKeys.has('KeyA') ? 1 : 0);
+      const moveUp = (roamKeys.has('KeyE') ? 1 : 0) - (roamKeys.has('KeyQ') ? 1 : 0);
+      const turnYaw = (roamKeys.has('KeyZ') ? 1 : 0) - (roamKeys.has('KeyX') ? 1 : 0);
+      const turnPitch = (roamKeys.has('KeyC') ? 1 : 0) - (roamKeys.has('KeyV') ? 1 : 0);
+
+      if (moveFwd !== 0 || moveRight !== 0 || moveUp !== 0 || turnYaw !== 0 || turnPitch !== 0) {
+        const rotSpeed = (roamShift ? 1.35 : 0.72) * dt;
+        const nextYaw = cameraYawOffset + turnYaw * rotSpeed;
+        const nextPitch = THREE.MathUtils.clamp(cameraPitchOffset + turnPitch * rotSpeed, -0.85, 0.85);
+
+        // Translate WASD relative to the current rotated horizontal facing direction!
+        const activeYaw = baseLookYaw + nextYaw;
+        roamFwdXZ.set(Math.sin(activeYaw), 0, Math.cos(activeYaw)).normalize();
+        roamRightXZ.crossVectors(roamFwdXZ, upAxis).normalize();
+
+        const horizLen = Math.hypot(moveFwd, moveRight);
+        const normFwd = horizLen > 1e-4 ? moveFwd / horizLen : 0;
+        const normRight = horizLen > 1e-4 ? moveRight / horizLen : 0;
+        const speed = (roamShift ? 5.6 : 2.6) * dt;
+        const nextX = THREE.MathUtils.clamp(
+          cameraOffset.x + (roamFwdXZ.x * normFwd + roamRightXZ.x * normRight) * speed,
+          -20,
+          20
+        );
+        const nextY = THREE.MathUtils.clamp(cameraOffset.y + moveUp * speed * 0.85, -1.8, 8.0);
+        const nextZ = THREE.MathUtils.clamp(
+          cameraOffset.z + (roamFwdXZ.z * normFwd + roamRightXZ.z * normRight) * speed,
+          -20,
+          20
+        );
+        cameraOffset.set(nextX, nextY, nextZ);
+        cameraYawOffset = nextYaw;
+        cameraPitchOffset = nextPitch;
+        tuningPanel.setCameraOffset(nextX, nextY, nextZ, {
+          yaw: nextYaw,
+          pitch: nextPitch,
+          save: true,
+        });
+      }
+    }
+
+    pointer.smoothX = damp(pointer.smoothX, isRoamingNow ? 0 : pointer.targetX * userParallaxScale, 3.6, dt);
+    pointer.smoothY = damp(pointer.smoothY, isRoamingNow ? 0 : pointer.targetY * userParallaxScale, 3.6, dt);
+
+    // Organic multi-octave handheld/macro lens noise so the shot feels alive even without input
+    const nAmt = isRoamingNow ? 0 : cameraNoiseStrength;
+    const noisePosX =
+      (fbm2D(elapsed * 0.24, 1.37, 3) * 0.13 + Math.sin(elapsed * 0.41) * 0.032) * nAmt;
+    const noisePosY =
+      (fbm2D(elapsed * 0.27, 8.91, 3) * 0.085 + Math.cos(elapsed * 0.53) * 0.022) * nAmt;
+    const noisePosZ = fbm2D(elapsed * 0.2, 17.43, 3) * 0.07 * nAmt;
+    const noiseTargetX = fbm2D(elapsed * 0.31, 29.15, 3) * 0.055 * nAmt;
+    const noiseTargetY = fbm2D(elapsed * 0.34, 41.73, 3) * 0.04 * nAmt;
+    const noiseRoll = fbm2D(elapsed * 0.28, 53.61, 3) * 0.009 * nAmt;
+
+    const basePosX = coverCameraPosition.x + cameraOffset.x;
+    const basePosY = coverCameraPosition.y + cameraOffset.y;
+    const basePosZ = coverCameraPosition.z + cameraOffset.z;
+    desiredPos.set(
+      basePosX + pointer.smoothX * 0.34 + noisePosX,
+      basePosY + pointer.smoothY * 0.17 + noisePosY,
+      basePosZ - Math.abs(pointer.smoothX) * 0.05 + noisePosZ
+    );
+    computeLookTargetFromOffsets(desiredPos, cameraYawOffset, cameraPitchOffset, desiredTarget);
+    desiredTarget.x += pointer.smoothX * 0.07 + noiseTargetX;
+    desiredTarget.y += pointer.smoothY * 0.045 + noiseTargetY;
+
+    const camLambda = isRoamingNow ? 14.0 : 4.6;
+    const tgtLambda = isRoamingNow ? 14.0 : 5.0;
+    currentCamPos.x = damp(currentCamPos.x, desiredPos.x, camLambda, dt);
+    currentCamPos.y = damp(currentCamPos.y, desiredPos.y, camLambda, dt);
+    currentCamPos.z = damp(currentCamPos.z, desiredPos.z, camLambda, dt);
+
+    currentLookAt.x = damp(currentLookAt.x, desiredTarget.x, tgtLambda, dt);
+    currentLookAt.y = damp(currentLookAt.y, desiredTarget.y, tgtLambda, dt);
+    currentLookAt.z = damp(currentLookAt.z, desiredTarget.z, tgtLambda, dt);
+
+    camera.position.copy(currentCamPos);
+    camera.lookAt(currentLookAt);
+    if (noiseRoll !== 0) {
+      camera.rotateZ(noiseRoll);
+    }
+    camera.updateMatrixWorld();
+
+    // Update interactive diorama & open-world systems
+    gameboy.update(dt, elapsed);
+    if (grasshopper) {
+      grasshopper.update(dt, elapsed);
+    }
+    if (bookAct) {
+      bookAct.update(dt, elapsed);
+      environment.pushUniformA.copy(bookAct.grassPushL);
+      environment.pushUniformB.copy(bookAct.grassPushR);
+    }
+    updateCursorGrassPush(dt);
+    editableText.updateAmbient(dt, !textPanel.isOpen());
+    atmosphere.update(elapsed, camera);
+    environment.update(elapsed, camera);
+
+    // Render dedicated land shadow map so Game Boy, Grasshopper & trees cast smooth shadows on terrain & grass
+    atmosphere.renderShadows(scene);
+
+    // Render main frame through 3D Tilt-Shift Bokeh DOF & Contact SSAO post-processor
+    post.render();
+  }
+
+  animate();
+}
+
+init();

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Designing Lusory Attitude</title>
+
+  <!-- Typeface options for the cover text editor -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <link rel="stylesheet" href="./styles.css" />
+
+  <!-- Local offline ES module import map for Three.js -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body class="is-loading">
+  <!-- Full-bleed 3D Diorama Canvas -->
+  <div id="scene-container" aria-label="Interactive 3D miniature diorama of a grasshopper playing a Game Boy"></div>
+
+  <!-- Soft atmospheric left vignette enhancing typography legibility without boxing the 3D scene -->
+  <div class="editorial-scrim" aria-hidden="true"></div>
+
+  <main class="cover-overlay" id="cover-overlay" aria-label="Presentation cover"></main>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

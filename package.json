@@ -1,0 +1,9 @@
+{
+  "name": "designing-lusory-attitude-speech",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Interactive 3D stylized miniature diorama presentation cover for Designing Lusory Attitude",
+  "scripts": {
+    "start": "python editor_server.py"
+  }
+}
