@@ -425,6 +425,448 @@ function createInnerPageTexture(side = 'right', illustration = null) {
 }
 
 /**
+ * Generates rich procedural walnut/oak wood color & bump textures for the Act 5
+ * wooden door, supporting horizontal rail grain or vertical tongue-and-groove planks.
+ */
+function createWoodDoorMaps({ horizontal = false, planked = false } = {}) {
+  const W = 512;
+  const H = 512;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = W;
+  colorCanvas.height = H;
+  const ctx = colorCanvas.getContext('2d');
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = W;
+  bumpCanvas.height = H;
+  const bctx = bumpCanvas.getContext('2d');
+
+  // Rich warm oiled walnut/oak base
+  const baseGrad = ctx.createLinearGradient(0, 0, horizontal ? 0 : W, horizontal ? H : 0);
+  baseGrad.addColorStop(0.0, '#864e2b');
+  baseGrad.addColorStop(0.35, '#995c35');
+  baseGrad.addColorStop(0.7, '#7e4726');
+  baseGrad.addColorStop(1.0, '#8e5430');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, W, H);
+
+  let seed = (horizontal ? 4127 : 1931) + (planked ? 773 : 0);
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  // Organic wavy wood grain fibers & cathedral growth-ring bands
+  const strandCount = 320;
+  for (let i = 0; i < strandCount; i++) {
+    const pos = rand() * W;
+    const width = 1 + rand() * 3.2;
+    const dark = rand() > 0.36;
+    const alpha = 0.04 + rand() * 0.11;
+    const waveFreq = 0.008 + rand() * 0.014;
+    const waveAmp = 2.0 + rand() * 6.5;
+    const wavePhase = rand() * Math.PI * 2;
+
+    ctx.strokeStyle = dark
+      ? `rgba(42, 19, 8, ${alpha})`
+      : `rgba(214, 152, 92, ${alpha * 0.78})`;
+    ctx.lineWidth = width;
+
+    bctx.strokeStyle = dark
+      ? `rgba(68, 68, 68, ${alpha * 1.4})`
+      : `rgba(176, 176, 176, ${alpha * 1.1})`;
+    bctx.lineWidth = width;
+
+    const drawStrand = (targetCtx) => {
+      targetCtx.beginPath();
+      for (let s = 0; s <= H; s += 24) {
+        const offset = Math.sin(s * waveFreq + wavePhase) * waveAmp;
+        const x = horizontal ? s : pos + offset;
+        const y = horizontal ? pos + offset : s;
+        if (s === 0) targetCtx.moveTo(x, y);
+        else targetCtx.lineTo(x, y);
+      }
+      targetCtx.stroke();
+    };
+    drawStrand(ctx);
+    drawStrand(bctx);
+  }
+
+  // Fine dark wood pore flecks
+  for (let i = 0; i < 650; i++) {
+    const x = rand() * W;
+    const y = rand() * H;
+    const len = 6 + rand() * 18;
+    const a = 0.06 + rand() * 0.14;
+    ctx.fillStyle = `rgba(34, 15, 6, ${a})`;
+    bctx.fillStyle = `rgba(52, 52, 52, ${a * 1.6})`;
+    if (horizontal) {
+      ctx.fillRect(x, y, len, 1.3);
+      bctx.fillRect(x, y, len, 1.3);
+    } else {
+      ctx.fillRect(x, y, 1.3, len);
+      bctx.fillRect(x, y, 1.3, len);
+    }
+  }
+
+  if (planked) {
+    // Vertical tongue-and-groove V-chamfer plank seams + subtle recess edge AO
+    const plankCount = 4;
+    for (let p = 1; p < plankCount; p++) {
+      const sx = Math.round((W * p) / plankCount);
+      ctx.fillStyle = 'rgba(28, 12, 5, 0.58)';
+      ctx.fillRect(sx - 2, 0, 4, H);
+      ctx.fillStyle = 'rgba(218, 158, 96, 0.22)';
+      ctx.fillRect(sx + 2, 0, 2, H);
+
+      bctx.fillStyle = 'rgba(24, 24, 24, 0.85)';
+      bctx.fillRect(sx - 2, 0, 4, H);
+    }
+    const edgeShade = ctx.createRadialGradient(W * 0.5, H * 0.5, W * 0.22, W * 0.5, H * 0.5, W * 0.68);
+    edgeShade.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
+    edgeShade.addColorStop(1.0, 'rgba(26, 11, 4, 0.28)');
+    ctx.fillStyle = edgeShade;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  const map = new THREE.CanvasTexture(colorCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.anisotropy = 4;
+  return { map, bumpMap };
+}
+
+/**
+ * Draws the horizontal "PULLSH" black-and-white rounded sticker placed on the glass pane.
+ */
+function createPullshStickerTexture() {
+  const W = 1024;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  ctx.clearRect(0, 0, W, H);
+
+  const roundRectPath = (x, y, w, h, r) => {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  };
+
+  // Thin off-white sticker backing border
+  roundRectPath(12, 12, W - 24, H - 24, 28);
+  ctx.fillStyle = '#e5e5e0';
+  ctx.fill();
+
+  // Matte-satin charcoal-black sticker body
+  roundRectPath(22, 22, W - 44, H - 44, 20);
+  ctx.fillStyle = '#17191c';
+  ctx.fill();
+
+  // Subtle realistic edge wear along the white perimeter
+  let seed = 8819;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 160; i++) {
+    const x = 12 + rand() * (W - 24);
+    const y = 12 + rand() * (H - 24);
+    if (x < 26 || x > W - 26 || y < 26 || y > H - 26) {
+      ctx.fillStyle = `rgba(90, 94, 98, ${0.15 + rand() * 0.25})`;
+      ctx.fillRect(x, y, 4, 4);
+    }
+  }
+
+  // Bold horizontal uppercase letters: P U L L S H
+  const letters = ['P', 'U', 'L', 'L', 'S', 'H'];
+  ctx.fillStyle = '#f4f3ee';
+  ctx.font = '700 132px "Plus Jakarta Sans", "Arial Black", Helvetica, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const leftPad = 152;
+  const stepX = (W - leftPad * 2) / (letters.length - 1);
+  for (let i = 0; i < letters.length; i++) {
+    ctx.fillText(letters[i], leftPad + i * stepX, H * 0.52);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/**
+ * Draws the shared hand-inked sage-green comic speech bubble base on a 512x448 canvas.
+ */
+function drawComicBubbleBase(ctx, W, H, tailSide = 'right') {
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  if (tailSide === 'left') {
+    ctx.translate(W, 0);
+    ctx.scale(-1, 1);
+  }
+
+  const cx = 256;
+  const cy = 184;
+  const rx = 216;
+  const ry = 148;
+  const tStart = 0.20 * Math.PI;
+  const tEnd = 0.34 * Math.PI;
+
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, tEnd, Math.PI * 2 + tStart, false);
+  ctx.lineTo(476, 408);
+  ctx.closePath();
+
+  const fillGrad = ctx.createLinearGradient(0, cy - ry, 0, cy + ry);
+  fillGrad.addColorStop(0.0, '#c2dc92');
+  fillGrad.addColorStop(0.55, '#b4cf84');
+  fillGrad.addColorStop(1.0, '#a6c276');
+  ctx.fillStyle = fillGrad;
+  ctx.fill();
+
+  ctx.lineWidth = 15;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#141614';
+  ctx.stroke();
+
+  // Subtle second ink pass on upper-left arc for hand-drawn line-weight character
+  ctx.beginPath();
+  ctx.ellipse(cx - 2, cy - 1, rx - 1, ry - 1, 0, Math.PI * 0.92, Math.PI * 1.65, false);
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#141614';
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draws the hand-inked sage-green comic speech bubble with a bold white "?"
+ * for the confused left Act 5 grasshopper.
+ */
+function createQuestionBubbleTexture(tailSide = 'right') {
+  const W = 512;
+  const H = 448;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  drawComicBubbleBase(ctx, W, H, tailSide);
+
+  // Bold hand-inked white "?" with thick black comic outline (never mirrored)
+  ctx.save();
+  ctx.translate(256, 180);
+  ctx.rotate(0.11);
+  ctx.scale(0.68, 0.68);
+
+  const traceQuestionHook = () => {
+    ctx.beginPath();
+    ctx.moveTo(-48, -32);
+    ctx.bezierCurveTo(-50, -108, 4, -112, 34, -100);
+    ctx.bezierCurveTo(72, -84, 72, -32, 36, -6);
+    ctx.bezierCurveTo(6, 16, -2, 34, -4, 62);
+  };
+
+  traceQuestionHook();
+  ctx.strokeStyle = '#141614';
+  ctx.lineWidth = 42;
+  ctx.lineCap = 'square';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  traceQuestionHook();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 22;
+  ctx.lineCap = 'square';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  // Chunky comic dot underneath
+  ctx.save();
+  ctx.translate(-8, 102);
+  ctx.rotate(-0.15);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 19, 16, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = '#141614';
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Generates 3 distinct animated comic "tangled scribble" bubble frames for the
+ * perplexed right Act 5 grasshopper.
+ */
+function createTangleBubbleFrames(tailSide = 'left') {
+  const W = 512;
+  const H = 448;
+  const seeds = [1371, 5093, 9777];
+
+  return seeds.map((initialSeed, frameIdx) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    drawComicBubbleBase(ctx, W, H, tailSide);
+
+    let seed = initialSeed;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    const makeCoilPoints = (count, maxRx, maxRy, phaseStart) => {
+      const pts = [];
+      let ang = phaseStart;
+      for (let i = 0; i < count; i++) {
+        ang += 1.45 + rand() * 0.92;
+        const rad = 0.42 + rand() * 0.58;
+        const driftX = (rand() - 0.5) * 26;
+        const driftY = (rand() - 0.5) * 18;
+        pts.push({
+          x: 256 + Math.cos(ang) * maxRx * rad + driftX,
+          y: 184 + Math.sin(ang) * maxRy * rad + driftY,
+        });
+      }
+      return pts;
+    };
+
+    const drawSplineCoil = (pts) => {
+      ctx.beginPath();
+      const firstMidX = (pts[0].x + pts[1].x) * 0.5;
+      const firstMidY = (pts[0].y + pts[1].y) * 0.5;
+      ctx.moveTo(firstMidX, firstMidY);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const mx = (pts[i].x + pts[i + 1].x) * 0.5;
+        const my = (pts[i].y + pts[i + 1].y) * 0.5;
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+      }
+      ctx.stroke();
+    };
+
+    ctx.save();
+    ctx.strokeStyle = '#141614';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const basePhase = frameIdx * 2.15;
+    drawSplineCoil(makeCoilPoints(19, 134, 88, basePhase));
+    drawSplineCoil(makeCoilPoints(11, 102, 68, basePhase + 1.1));
+    ctx.restore();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  });
+}
+
+/**
+ * Draws the cheeky ">_<" tongue-out laughing emoji inside the sage-green speech
+ * bubble for the amused Act 6 right grasshopper.
+ */
+function createLaughEmojiBubbleTexture(tailSide = 'left') {
+  const W = 512;
+  const H = 448;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  drawComicBubbleBase(ctx, W, H, tailSide);
+
+  ctx.save();
+  ctx.translate(256, 184);
+  const r = 92;
+
+  // Golden-amber emoji face circle
+  const faceGrad = ctx.createRadialGradient(-r * 0.25, -r * 0.28, r * 0.12, 0, 0, r);
+  faceGrad.addColorStop(0.0, '#ffc03d');
+  faceGrad.addColorStop(0.7, '#f9a825');
+  faceGrad.addColorStop(1.0, '#ef9616');
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fillStyle = faceGrad;
+  ctx.fill();
+
+  // Squinting "> <" eyes
+  ctx.strokeStyle = '#38252d';
+  ctx.lineWidth = 15;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  ctx.beginPath();
+  ctx.moveTo(-48, -32);
+  ctx.lineTo(-17, -14);
+  ctx.lineTo(-48, 4);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(48, -32);
+  ctx.lineTo(17, -14);
+  ctx.lineTo(48, 4);
+  ctx.stroke();
+
+  // Wide laughing mouth cavity + white upper teeth + bright pink tongue
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(-54, 15);
+  ctx.lineTo(54, 15);
+  ctx.bezierCurveTo(54, 78, -54, 78, -54, 15);
+  ctx.closePath();
+  ctx.fillStyle = '#991666';
+  ctx.fill();
+  ctx.clip();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-56, 14, 112, 14);
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.moveTo(-34, 34);
+  ctx.bezierCurveTo(-34, 92, 34, 92, 34, 34);
+  ctx.quadraticCurveTo(0, 27, -34, 34);
+  ctx.closePath();
+  ctx.fillStyle = '#ff1a8c';
+  ctx.fill();
+
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
  * Constructs the articulated 3D physical hardcover edition of Bernard Suits'
  * "The Grasshopper: Games, Life and Utopia" with a real front-cover spine hinge,
  * left/right inner spreads, and 2 subtle fluttering turning pages for Act 3!
@@ -447,6 +889,7 @@ async function createHardcoverBook() {
   const topPageTex = createPageEdgeTexture(true);
   const sidePageTex = createPageEdgeTexture(false);
   const leftInnerPageTex = createInnerPageTexture('left', { boulderImg, bodyImg });
+  const leftBlankPageTex = createInnerPageTexture('left');
   const rightInnerPageTex = createInnerPageTexture('right');
 
   const root = new THREE.Group();
@@ -743,11 +1186,211 @@ async function createHardcoverBook() {
   });
   const bandGeo = new THREE.CylinderGeometry(0.015, 0.015, totalPageD * 0.94, 8);
   bandGeo.rotateX(Math.PI / 2);
+  const headbands = [];
   for (const by of [OVERHANG + 0.008, BOOK_H - OVERHANG - 0.008]) {
     const band = new THREE.Mesh(bandGeo, bandMat);
     band.position.set(-BOOK_W * 0.5 + 0.025, by, 0);
     root.add(band);
+    headbands.push(band);
   }
+
+  // =========================================================================
+  // 7. Act 5 Textured Craftsman Wooden "PULLSH" Door Assembly
+  //    Parented to `frontCoverHinge` so when prepared while the book is open
+  //    (-2.82 rad), it replaces `frontBoard` invisibly on the back side before
+  //    closing — zero visual pop during the closing swing!
+  // =========================================================================
+  const STILE_W = 0.22;
+  const RAIL_T = 0.24;
+  const RAIL_M = 0.22;
+  const RAIL_B = 0.26;
+  const DOOR_FRONT_Z = 0.046;
+  const DOOR_BACK_Z = -0.048;
+  const PANEL_FRONT_Z = 0.025;
+  const innerW = BOOK_W - STILE_W * 2;
+  const centerX = BOOK_W * 0.5;
+  const midRailY0 = 0.86;
+  const midRailY1 = midRailY0 + RAIL_M;
+  const upperPanelH = BOOK_H - RAIL_T - midRailY1;
+  const upperPanelY = midRailY1 + upperPanelH * 0.5;
+  const lowerPanelH = midRailY0 - RAIL_B;
+  const lowerPanelY = RAIL_B + lowerPanelH * 0.5;
+
+  const woodVertMaps = createWoodDoorMaps({ horizontal: false, planked: false });
+  const woodHorizMaps = createWoodDoorMaps({ horizontal: true, planked: false });
+  const woodPanelMaps = createWoodDoorMaps({ horizontal: false, planked: true });
+  const pullshTex = createPullshStickerTexture();
+
+  const makeWoodMat = ({ map, bumpMap }, colorHex = '#ffffff', bumpScale = 0.012, roughness = 0.54) =>
+    new THREE.MeshStandardMaterial({
+      color: colorHex,
+      map,
+      bumpMap,
+      bumpScale,
+      emissiveMap: map,
+      emissive: new THREE.Color('#ffffff'),
+      emissiveIntensity: 0.09,
+      roughness,
+      metalness: 0.04,
+      envMapIntensity: 0.9,
+    });
+
+  const woodVertMat = makeWoodMat(woodVertMaps);
+  const woodHorizMat = makeWoodMat(woodHorizMaps);
+  const woodPanelMat = makeWoodMat(woodPanelMaps, '#f4e3d4', 0.015, 0.58);
+  const woodMoldingMat = makeWoodMat(woodVertMaps, '#d6b69c', 0.010, 0.48);
+
+  const doorHandleMat = new THREE.MeshStandardMaterial({
+    color: '#e5e9ed',
+    emissive: new THREE.Color('#5a6268'),
+    emissiveIntensity: 0.14,
+    metalness: 0.54,
+    roughness: 0.24,
+    envMapIntensity: 1.65,
+  });
+  const gasketMat = new THREE.MeshStandardMaterial({
+    color: '#241c18',
+    roughness: 0.78,
+    metalness: 0.08,
+  });
+
+  const doorGroup = new THREE.Group();
+  doorGroup.name = 'Act5PullshDoor';
+  doorGroup.visible = false;
+  frontCoverHinge.add(doorGroup);
+
+  const addDoorBox = (parent, w, h, z0, z1, x, y, mat, name) => {
+    const depth = Math.abs(z1 - z0);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, depth), mat);
+    m.position.set(x, y, (z0 + z1) * 0.5);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.name = name;
+    parent.add(m);
+    return m;
+  };
+
+  const moldT = 0.036;
+  const buildCraftsmanDoorFace = (parent, zOuter, zPanel, zMold, suffix) => {
+    addDoorBox(parent, STILE_W, BOOK_H, 0, zOuter, STILE_W * 0.5, BOOK_H * 0.5, woodVertMat, `DoorLeftStile${suffix}`);
+    addDoorBox(parent, STILE_W, BOOK_H, 0, zOuter, BOOK_W - STILE_W * 0.5, BOOK_H * 0.5, woodVertMat, `DoorRightStile${suffix}`);
+    addDoorBox(parent, innerW, RAIL_T, 0, zOuter, centerX, BOOK_H - RAIL_T * 0.5, woodHorizMat, `DoorTopRail${suffix}`);
+    addDoorBox(parent, innerW, RAIL_M, 0, zOuter, centerX, midRailY0 + RAIL_M * 0.5, woodHorizMat, `DoorMidRail${suffix}`);
+    addDoorBox(parent, innerW, RAIL_B, 0, zOuter, centerX, RAIL_B * 0.5, woodHorizMat, `DoorBottomRail${suffix}`);
+
+    addDoorBox(parent, innerW, upperPanelH, 0, zPanel, centerX, upperPanelY, woodPanelMat, `DoorUpperPanel${suffix}`);
+    addDoorBox(parent, innerW, lowerPanelH, 0, zPanel, centerX, lowerPanelY, woodPanelMat, `DoorLowerPanel${suffix}`);
+
+    const addPanelMolding = (y0, y1, prefix) => {
+      const ph = y1 - y0;
+      const py = (y0 + y1) * 0.5;
+      addDoorBox(parent, moldT, ph, zPanel, zMold, STILE_W + moldT * 0.5, py, woodMoldingMat, `${prefix}MoldL${suffix}`);
+      addDoorBox(parent, moldT, ph, zPanel, zMold, BOOK_W - STILE_W - moldT * 0.5, py, woodMoldingMat, `${prefix}MoldR${suffix}`);
+      addDoorBox(parent, innerW - moldT * 2, moldT, zPanel, zMold, centerX, y1 - moldT * 0.5, woodMoldingMat, `${prefix}MoldT${suffix}`);
+      addDoorBox(parent, innerW - moldT * 2, moldT, zPanel, zMold, centerX, y0 + moldT * 0.5, woodMoldingMat, `${prefix}MoldB${suffix}`);
+    };
+    addPanelMolding(midRailY1, BOOK_H - RAIL_T, 'Upper');
+    addPanelMolding(RAIL_B, midRailY0, 'Lower');
+  };
+
+  // Front craftsman wood face (z = 0 .. +0.046, clear of leftPageMesh at z < 0)
+  buildCraftsmanDoorFace(doorGroup, DOOR_FRONT_Z, PANEL_FRONT_Z, 0.036, '');
+
+  // Matching sculpted solid-wood back face (z = -0.048 .. 0, revealed when closed & swung open in Act 6)
+  const doorBackFrame = new THREE.Group();
+  doorBackFrame.name = 'DoorBackFrame';
+  doorBackFrame.visible = false;
+  doorGroup.add(doorBackFrame);
+  buildCraftsmanDoorFace(doorBackFrame, DOOR_BACK_Z, -0.025, -0.036, 'Back');
+
+  // Horizontal "PULLSH" black/white sticker mounted on the upper recessed wood panel right above the handle bar
+  const pullshMat = new THREE.MeshStandardMaterial({
+    map: pullshTex,
+    emissiveMap: pullshTex,
+    emissive: new THREE.Color('#ffffff'),
+    emissiveIntensity: 0.14,
+    alphaTest: 0.4,
+    roughness: 0.56,
+    metalness: 0.04,
+  });
+  const pullshSticker = new THREE.Mesh(new THREE.PlaneGeometry(0.90, 0.22), pullshMat);
+  pullshSticker.position.set(centerX, 1.27, PANEL_FRONT_Z + 0.002);
+  pullshSticker.name = 'DoorPullshSticker';
+  doorGroup.add(pullshSticker);
+
+  // Classic tubular horizontal crash-bar handle across the middle lock rail
+  const handleX1 = 0.13;
+  const handleX2 = BOOK_W - 0.13;
+  const handleY = 0.97;
+  const handleZ0 = DOOR_FRONT_Z;
+  const handleZ1 = handleZ0 + 0.065;
+  const handleZ2 = handleZ1 + 0.085;
+  const bendR = 0.085;
+
+  const barCurve = new THREE.CurvePath();
+  barCurve.add(new THREE.LineCurve3(new THREE.Vector3(handleX1, handleY, handleZ0), new THREE.Vector3(handleX1, handleY, handleZ1)));
+  barCurve.add(new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(handleX1, handleY, handleZ1),
+    new THREE.Vector3(handleX1, handleY, handleZ2),
+    new THREE.Vector3(handleX1 + bendR, handleY, handleZ2)
+  ));
+  barCurve.add(new THREE.LineCurve3(new THREE.Vector3(handleX1 + bendR, handleY, handleZ2), new THREE.Vector3(handleX2 - bendR, handleY, handleZ2)));
+  barCurve.add(new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(handleX2 - bendR, handleY, handleZ2),
+    new THREE.Vector3(handleX2, handleY, handleZ2),
+    new THREE.Vector3(handleX2, handleY, handleZ1)
+  ));
+  barCurve.add(new THREE.LineCurve3(new THREE.Vector3(handleX2, handleY, handleZ1), new THREE.Vector3(handleX2, handleY, handleZ0)));
+
+  const handleBar = new THREE.Mesh(new THREE.TubeGeometry(barCurve, 72, 0.030, 18, false), doorHandleMat);
+  handleBar.castShadow = true;
+  handleBar.receiveShadow = true;
+  handleBar.name = 'DoorHorizontalHandle';
+  doorGroup.add(handleBar);
+
+  const flangeGeo = new THREE.CylinderGeometry(0.044, 0.048, 0.014, 20);
+  flangeGeo.rotateX(Math.PI / 2);
+  const collarGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.006, 18);
+  collarGeo.rotateX(Math.PI / 2);
+  for (const fx of [handleX1, handleX2]) {
+    const flange = new THREE.Mesh(flangeGeo, doorHandleMat);
+    flange.position.set(fx, handleY, handleZ0 + 0.006);
+    flange.castShadow = true;
+    flange.receiveShadow = true;
+    doorGroup.add(flange);
+
+    const collar = new THREE.Mesh(collarGeo, gasketMat);
+    collar.position.set(fx, handleY, handleZ0 + 0.014);
+    doorGroup.add(collar);
+  }
+
+  const setDoorVisualState = ({ prepared = false, closed = false } = {}) => {
+    doorGroup.visible = prepared;
+    frontBoard.visible = !prepared;
+    hingeGroove.visible = !prepared;
+
+    const nextLeftTex = prepared ? leftBlankPageTex : leftInnerPageTex;
+    if (leftInnerPageMat.map !== nextLeftTex) {
+      leftInnerPageMat.map = nextLeftTex;
+      leftInnerPageMat.emissiveMap = nextLeftTex;
+      leftInnerPageMat.needsUpdate = true;
+    }
+
+    spineMesh.material = prepared ? woodVertMat : spineMat;
+    spineCore.material = prepared ? woodVertMat : clothEdgeMat;
+    const edgeMat = prepared ? woodVertMat : clothEdgeMat;
+    for (let i = 0; i < 4; i++) backBoard.material[i] = edgeMat;
+
+    const showBookCore = !closed;
+    leftPageMesh.visible = showBookCore;
+    rightPageMesh.visible = showBookCore;
+    backBoard.visible = showBookCore;
+    spineMesh.visible = showBookCore;
+    spineCore.visible = showBookCore;
+    for (const band of headbands) band.visible = !prepared && showBookCore;
+
+    doorBackFrame.visible = prepared && closed;
+  };
 
   let lastPageAnimTime = -1;
   const updateLeftPageAnimation = (elapsed) => {
@@ -758,7 +1401,14 @@ async function createHardcoverBook() {
     }
   };
 
-  return { root, frontCoverHinge, turnPages, gutterBridge, updateLeftPageAnimation };
+  return {
+    root,
+    frontCoverHinge,
+    turnPages,
+    gutterBridge,
+    updateLeftPageAnimation,
+    setDoorVisualState,
+  };
 }
 
 /**
@@ -933,6 +1583,15 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       rig.midLegRPivot.group.rotation.set(BRACE_POSE.midPitch, -0.14, -BRACE_POSE.midSplay);
       rig.frontLegLPivot.group.rotation.set(BRACE_POSE.frontPitch, -BRACE_POSE.frontYaw, -BRACE_POSE.frontZ);
       rig.frontLegRPivot.group.rotation.set(BRACE_POSE.frontPitch, BRACE_POSE.frontYaw, BRACE_POSE.frontZ);
+    } else if (mode === 'confused') {
+      rig.bodyPivot.rotation.set(-0.72, 0, 0);
+      rig.headPivot.group.rotation.set(0.26, 0, 0);
+      rig.hindLegLPivot.group.rotation.set(0.68, 0.06, 0.10);
+      rig.hindLegRPivot.group.rotation.set(0.68, -0.06, -0.10);
+      rig.midLegLPivot.group.rotation.set(0.54, 0.12, 0.16);
+      rig.midLegRPivot.group.rotation.set(0.54, -0.12, -0.16);
+      rig.frontLegLPivot.group.rotation.set(-0.65, -0.10, -0.10);
+      rig.frontLegRPivot.group.rotation.set(-0.65, 0.10, 0.10);
     } else {
       rig.bodyPivot.rotation.set(-0.08, 0, 0);
       rig.headPivot.group.rotation.set(0.05, 0, 0);
@@ -945,7 +1604,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     }
   }
 
-  // Measure canonical ground foot offsets on carrierL for both running and bracing stances
+  // Measure canonical ground foot offsets on carrierL for running, bracing, and confused standing stances
   carrierL.stancePivot.position.set(0, 0, 0);
   applyStaticPose(carrierL, 'run');
   carrierL.rigRoot.updateMatrixWorld(true);
@@ -957,9 +1616,37 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   const braceBox = new THREE.Box3().setFromObject(carrierL.stancePivot);
   const braceFootLift = -braceBox.min.y / carrierScale;
 
+  applyStaticPose(carrierL, 'confused');
+  carrierL.rigRoot.updateMatrixWorld(true);
+  const confusedBox = new THREE.Box3().setFromObject(carrierL.stancePivot);
+  const confusedFootLift = -confusedBox.min.y / carrierScale;
+
   // Sweat bead pools in world-space (attached to Act 2 root)
   const sweatL = createSweatBeadPool(root, 2, 0.4);
   const sweatR = createSweatBeadPool(root, 2, 1.35);
+
+  // Act 5 & Act 6 floating comic speech bubbles above the grasshoppers:
+  // Act 5: Left shows "?", Right shows 3-frame tangled scribble
+  // Act 6: Right switches to jittering ">_<" tongue-out laughing emoji
+  const bubbleMatL = new THREE.SpriteMaterial({
+    map: createQuestionBubbleTexture('right'),
+    alphaTest: 0.45,
+  });
+  const tangleFramesR = createTangleBubbleFrames('left');
+  const laughEmojiTexR = createLaughEmojiBubbleTexture('left');
+  let lastTangleFrameIdx = 0;
+  const bubbleMatR = new THREE.SpriteMaterial({
+    map: tangleFramesR[0],
+    alphaTest: 0.45,
+  });
+  const bubbleL = new THREE.Sprite(bubbleMatL);
+  const bubbleR = new THREE.Sprite(bubbleMatR);
+  bubbleL.name = 'ConfusedBubbleL';
+  bubbleR.name = 'ConfusedBubbleR';
+  bubbleL.visible = false;
+  bubbleR.visible = false;
+  root.add(bubbleL);
+  root.add(bubbleR);
 
   // Curved sprint path emerging from completely behind the Game Boy -> sweeping swiftly
   // forward-left across the meadow -> landing right at the foreground red-box spot!
@@ -1014,20 +1701,49 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   const openCoverTipLz = hingeLocalZ - BOOK_W * 0.94 * Math.sin(BOOK_OPEN_ANGLE);
   const swingEndPosL = bookLocalToWorldXZ(openCoverTipLx - 0.16, openCoverTipLz + 0.34);
 
+  // Act 5 anchors for closing into the PULLSH door and standing puzzled beside it
+  const doorPushStartArcLx = hingeLocalX + BOOK_W * 0.78 * Math.cos(BOOK_OPEN_ANGLE);
+  const doorPushStartArcLz = hingeLocalZ - BOOK_W * 0.78 * Math.sin(BOOK_OPEN_ANGLE);
+  const doorPushStartPosL = bookLocalToWorldXZ(
+    doorPushStartArcLx + Math.sin(BOOK_OPEN_ANGLE) * 0.48,
+    doorPushStartArcLz + Math.cos(BOOK_OPEN_ANGLE) * 0.48
+  );
+  const doorPushStartTargetL = bookLocalToWorldXZ(doorPushStartArcLx, doorPushStartArcLz);
+  const doorPushStartYawL = Math.atan2(
+    doorPushStartTargetL.x - doorPushStartPosL.x,
+    doorPushStartTargetL.z - doorPushStartPosL.z
+  );
+  const doorPushEndPosL = bookLocalToWorldXZ(hingeLocalX + BOOK_W * 0.78, hingeLocalZ + 0.48);
+
+  const doorStandPosL = bookLocalToWorldXZ(-1.18, 0.34);
+  const doorStandPosR = bookLocalToWorldXZ(1.10, 0.30);
+  const doorLookL = bookLocalToWorldXZ(-0.35, 0.72);
+  const doorLookR = bookLocalToWorldXZ(0.25, 0.72);
+  const doorStandYawL = Math.atan2(doorLookL.x - doorStandPosL.x, doorLookL.z - doorStandPosL.z);
+  const doorStandYawR = Math.atan2(doorLookR.x - doorStandPosR.x, doorLookR.z - doorStandPosR.z);
+  const doorWalkMidL = bookLocalToWorldXZ(-0.36, 0.76);
+  const doorWalkMidR = bookLocalToWorldXZ(1.22, -0.04);
+
+  // Act 6 anchors: CarrierL walks to door edge, swings wooden door open, and hides cleanly behind it
+  const doorOpenWalkMidL = bookLocalToWorldXZ(-0.32, 0.78);
+  const doorHidePosL = bookLocalToWorldXZ(-1.90, -0.34);
+  const doorHideLookL = bookLocalToWorldXZ(-1.68, -0.22);
+  const doorHideYawL = Math.atan2(doorHideLookL.x - doorHidePosL.x, doorHideLookL.z - doorHidePosL.z);
+
   // The book itself rests ON THE GROUND (slightly nestled into the meadow turf, leaning back onto their hands!)
   const bookGroundY = getTerrainHeight(BOOK_TARGET_X, BOOK_TARGET_Z);
   const bookGroundedY = bookGroundY - 0.03;
 
   // Animation state machine
   // modes: 'hidden' | 'entering' | 'holding' | 'exiting'
-  // openPhase: 'closed' | 'opening' | 'open' | 'closing'
+  // openPhase: 'closed' | 'opening' | 'open' | 'closing' | 'doorClosing' | 'door' | 'doorOpening' | 'doorOpen'
   const state = {
     mode: 'hidden',
     targetAct: 1,
     t: 0,
     holdTime: 0,
     glanceFired: false,
-    // Act 3 book-opening sub-state (drives frontCoverHinge, turnPages, and CarrierL)
+    // Act 3/4/5/6 sub-state (drives frontCoverHinge, turnPages, door morph, and carriers)
     openPhase: 'closed',
     openElapsed: 0,
     openAngle: 0,
@@ -1056,21 +1772,31 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   const tmpArcTarget = new THREE.Vector3();
 
   function setTargetAct(actNum) {
-    const next = actNum >= 3 ? 3 : actNum === 2 ? 2 : 1;
+    const next = actNum >= 5 ? 5 : actNum === 4 ? 4 : actNum === 3 ? 3 : actNum === 2 ? 2 : 1;
     state.targetAct = next;
 
     if (next === 1) {
+      bookParts.setDoorVisualState({ prepared: false, closed: false, shutterOpacity: 1 });
       if (state.mode === 'hidden' || state.mode === 'exiting') return;
       state.mode = 'exiting';
       state.t = 0;
       if (state.openPhase === 'opening' || state.openPhase === 'open') {
         state.openPhase = 'closing';
         state.openElapsed = 0;
+      } else if (
+        state.openPhase === 'doorClosing' ||
+        state.openPhase === 'door' ||
+        state.openPhase === 'doorOpening' ||
+        state.openPhase === 'doorOpen'
+      ) {
+        state.openPhase = 'closed';
+        state.openAngle = 0;
       }
       return;
     }
 
     if (next === 2) {
+      bookParts.setDoorVisualState({ prepared: false, closed: false, shutterOpacity: 1 });
       if (state.mode === 'hidden' || state.mode === 'exiting') {
         root.visible = true;
         state.mode = 'entering';
@@ -1087,12 +1813,92 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       } else if (state.openPhase === 'opening' || state.openPhase === 'open') {
         state.openPhase = 'closing';
         state.openElapsed = 0;
+      } else if (
+        state.openPhase === 'doorClosing' ||
+        state.openPhase === 'door' ||
+        state.openPhase === 'doorOpening' ||
+        state.openPhase === 'doorOpen'
+      ) {
+        state.openPhase = 'closed';
+        state.openElapsed = 0;
+        state.openAngle = 0;
       }
       return;
     }
 
-    // next === 3
+    if (next === 3) {
+      bookParts.setDoorVisualState({ prepared: false, closed: false, shutterOpacity: 1 });
+      if (state.mode === 'hidden' || state.mode === 'exiting') {
+        root.visible = true;
+        state.mode = 'entering';
+        state.t = 0;
+        state.holdTime = 0;
+        state.glanceFired = false;
+        state.openPhase = 'closed';
+        state.openElapsed = 0;
+        state.openAngle = 0;
+        state.buckleL = 0;
+        state.buckleR = 0;
+        state.nextBuckleIn = 1.5;
+        state.pokeJolt = 0;
+      } else if (
+        state.mode === 'holding' &&
+        (state.openPhase === 'closed' ||
+          state.openPhase === 'closing' ||
+          state.openPhase === 'door' ||
+          state.openPhase === 'doorClosing' ||
+          state.openPhase === 'doorOpen' ||
+          state.openPhase === 'doorOpening')
+      ) {
+        state.openPhase = 'opening';
+        state.openElapsed = 0;
+      }
+      return;
+    }
+
+    if (next === 4) {
+      // Act 5: close the open cover into the PULLSH door & scratch heads in confusion
+      if (state.mode === 'hidden' || state.mode === 'exiting') {
+        bookParts.setDoorVisualState({ prepared: false, closed: false, shutterOpacity: 1 });
+        root.visible = true;
+        state.mode = 'entering';
+        state.t = 0;
+        state.holdTime = 0;
+        state.glanceFired = false;
+        state.openPhase = 'closed';
+        state.openElapsed = 0;
+        state.openAngle = 0;
+        state.buckleL = 0;
+        state.buckleR = 0;
+        state.nextBuckleIn = 1.5;
+        state.pokeJolt = 0;
+      } else if (state.mode === 'holding') {
+        if (state.openPhase === 'open') {
+          bookParts.setDoorVisualState({ prepared: true, closed: false, shutterOpacity: 1 });
+          state.openPhase = 'doorClosing';
+          state.openElapsed = 0;
+        } else if (state.openPhase === 'doorOpen' || state.openPhase === 'doorOpening') {
+          if (state.openAngle >= -0.05) {
+            bookParts.setDoorVisualState({ prepared: true, closed: true });
+            state.openPhase = 'door';
+            state.openAngle = 0;
+          } else {
+            bookParts.setDoorVisualState({ prepared: true, closed: false });
+            state.openPhase = 'doorClosing';
+            state.openElapsed = 0.36;
+          }
+        } else if (state.openPhase === 'closed' || state.openPhase === 'closing') {
+          bookParts.setDoorVisualState({ prepared: false, closed: false, shutterOpacity: 1 });
+          state.openPhase = 'opening';
+          state.openElapsed = 0;
+        }
+      }
+      return;
+    }
+
+    // next === 5 (Act 6: CarrierL pulls wooden door open & hides behind it; CarrierR laughs with ">_<" emoji!)
     if (state.mode === 'hidden' || state.mode === 'exiting') {
+      bookParts.setDoorVisualState({ prepared: false, closed: false, shutterOpacity: 1 });
       root.visible = true;
       state.mode = 'entering';
       state.t = 0;
@@ -1105,10 +1911,29 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       state.buckleR = 0;
       state.nextBuckleIn = 1.5;
       state.pokeJolt = 0;
-    } else if (state.mode === 'holding' && (state.openPhase === 'closed' || state.openPhase === 'closing')) {
-      state.openPhase = 'opening';
-      state.openElapsed = 0;
+    } else if (state.mode === 'holding') {
+      if (state.openPhase === 'door') {
+        bookParts.setDoorVisualState({ prepared: true, closed: false });
+        state.openPhase = 'doorOpening';
+        state.openElapsed = 0;
+      } else if (state.openPhase === 'open') {
+        bookParts.setDoorVisualState({ prepared: true, closed: false });
+        state.openPhase = 'doorClosing';
+        state.openElapsed = 0;
+      } else if (state.openPhase === 'closed' || state.openPhase === 'closing') {
+        bookParts.setDoorVisualState({ prepared: false, closed: false });
+        state.openPhase = 'opening';
+        state.openElapsed = 0;
+      }
     }
+  }
+
+  function setMode(mode) {
+    if (mode === 'doorOpen') setTargetAct(5);
+    else if (mode === 'door') setTargetAct(4);
+    else if (mode === 'open') setTargetAct(3);
+    else if (mode === 'closed') setTargetAct(2);
+    else setTargetAct(1);
   }
 
   function activate() {
@@ -1121,6 +1946,14 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
 
   function triggerStrainJolt() {
     if (state.mode !== 'holding') return;
+    if (
+      state.openPhase === 'doorClosing' ||
+      state.openPhase === 'door' ||
+      state.openPhase === 'doorOpening' ||
+      state.openPhase === 'doorOpen'
+    ) {
+      return;
+    }
     state.pokeJolt = 1.0;
     state.buckleL = Math.max(state.buckleL, 0.85);
     state.buckleR = Math.max(state.buckleR, 0.65);
@@ -1312,8 +2145,174 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     );
   }
 
+  /**
+   * Blends a carrier grasshopper cleanly into the Act 5 confused head-scratching idle pose
+   * beside the PULLSH door (camera-side hand scratching head, quizzical head tilts, asymmetric antennae).
+   */
+  function applyConfusedPose(rig, { side, elapsed, weight }) {
+    if (weight <= 0.001) return;
+    const w = Math.max(0, Math.min(1, weight));
+    const phaseOff = side < 0 ? 0.0 : 1.75;
+    const breath = Math.sin(elapsed * 2.25 + phaseOff);
+    const tiltWave = Math.sin(elapsed * 1.25 + phaseOff);
+    const glanceGate = smoothstep(0.55, 0.90, Math.sin(elapsed * 0.78 + phaseOff * 1.3));
+
+    // Rhythmic scratch burst (3-4 crisp scratches, brief perplexed pause, repeat)
+    const cycle = ((elapsed + (side < 0 ? 0.1 : 1.35)) % 2.6) / 2.6;
+    const burstEnv = smoothstep(0.05, 0.16, cycle) * (1 - smoothstep(0.50, 0.62, cycle));
+    const scratchOsc = Math.sin(elapsed * 16.5 + phaseOff) * burstEnv;
+
+    rig.stancePivot.position.y = lerp(rig.stancePivot.position.y, confusedFootLift, w);
+    rig.bodyPivot.position.set(
+      lerp(rig.bodyPivot.position.x, 0, w),
+      lerp(rig.bodyPivot.position.y, rig.bodyOrigin.y + breath * 0.0025, w),
+      lerp(rig.bodyPivot.position.z, rig.bodyOrigin.z, w)
+    );
+    rig.bodyPivot.scale.set(
+      lerp(rig.bodyPivot.scale.x, 1 - breath * 0.006, w),
+      lerp(rig.bodyPivot.scale.y, 1 + breath * 0.014, w),
+      lerp(rig.bodyPivot.scale.z, 1 - breath * 0.006, w)
+    );
+    rig.bodyPivot.rotation.set(
+      lerp(rig.bodyPivot.rotation.x, -0.72 + breath * 0.022, w),
+      lerp(rig.bodyPivot.rotation.y, Math.sin(elapsed * 0.9 + phaseOff) * 0.045, w),
+      lerp(rig.bodyPivot.rotation.z, tiltWave * 0.045, w)
+    );
+
+    const hindX = 0.68 - breath * 0.018;
+    const midX = 0.54 - breath * 0.014;
+    rig.hindLegLPivot.group.rotation.set(
+      lerp(rig.hindLegLPivot.group.rotation.x, hindX, w),
+      lerp(rig.hindLegLPivot.group.rotation.y, 0.06, w),
+      lerp(rig.hindLegLPivot.group.rotation.z, 0.10, w)
+    );
+    rig.hindLegRPivot.group.rotation.set(
+      lerp(rig.hindLegRPivot.group.rotation.x, hindX, w),
+      lerp(rig.hindLegRPivot.group.rotation.y, -0.06, w),
+      lerp(rig.hindLegRPivot.group.rotation.z, -0.10, w)
+    );
+    rig.midLegLPivot.group.rotation.set(
+      lerp(rig.midLegLPivot.group.rotation.x, midX, w),
+      lerp(rig.midLegLPivot.group.rotation.y, 0.12, w),
+      lerp(rig.midLegLPivot.group.rotation.z, 0.16, w)
+    );
+    rig.midLegRPivot.group.rotation.set(
+      lerp(rig.midLegRPivot.group.rotation.x, midX, w),
+      lerp(rig.midLegRPivot.group.rotation.y, -0.12, w),
+      lerp(rig.midLegRPivot.group.rotation.z, -0.16, w)
+    );
+
+    // Camera-side hand reaches forward-up to scratch temple/side of head; inner hand gestures puzzled toward the door
+    const scratchPitch = -1.34 + scratchOsc * 0.14 + (1 - burstEnv) * 0.12;
+    const restPitch = -0.78 + tiltWave * 0.14;
+    const leftScratches = side > 0;
+    const fLx = leftScratches ? scratchPitch : restPitch;
+    const fLy = leftScratches ? -0.18 - scratchOsc * 0.05 : -0.22;
+    const fLz = leftScratches ? 0.14 + scratchOsc * 0.06 : -0.20;
+    const fRx = !leftScratches ? scratchPitch : restPitch;
+    const fRy = !leftScratches ? 0.18 + scratchOsc * 0.05 : 0.22;
+    const fRz = !leftScratches ? -0.14 - scratchOsc * 0.06 : 0.20;
+
+    rig.frontLegLPivot.group.rotation.set(
+      lerp(rig.frontLegLPivot.group.rotation.x, fLx, w),
+      lerp(rig.frontLegLPivot.group.rotation.y, fLy, w),
+      lerp(rig.frontLegLPivot.group.rotation.z, fLz, w)
+    );
+    rig.frontLegRPivot.group.rotation.set(
+      lerp(rig.frontLegRPivot.group.rotation.x, fRx, w),
+      lerp(rig.frontLegRPivot.group.rotation.y, fRy, w),
+      lerp(rig.frontLegRPivot.group.rotation.z, fRz, w)
+    );
+
+    // Quizzical head tilts staring at the PULLSH door & glancing at partner
+    rig.headPivot.group.rotation.set(
+      lerp(rig.headPivot.group.rotation.x, 0.26 + breath * 0.02 + scratchOsc * 0.045, w),
+      lerp(rig.headPivot.group.rotation.y, -side * 0.14 - side * 0.34 * glanceGate + Math.sin(elapsed * 1.7 + phaseOff) * 0.05, w),
+      lerp(rig.headPivot.group.rotation.z, side * (-0.18 + tiltWave * 0.14) + scratchOsc * side * 0.04, w)
+    );
+
+    // Asymmetric confused antennae twitch
+    rig.antennaLPivot.group.rotation.set(
+      lerp(rig.antennaLPivot.group.rotation.x, 0.24 + Math.sin(elapsed * 3.8 + phaseOff) * 0.08, w),
+      lerp(rig.antennaLPivot.group.rotation.y, -0.10, w),
+      lerp(rig.antennaLPivot.group.rotation.z, 0.22 + tiltWave * 0.10, w)
+    );
+    rig.antennaRPivot.group.rotation.set(
+      lerp(rig.antennaRPivot.group.rotation.x, -0.04 + Math.cos(elapsed * 4.2 + phaseOff) * 0.08, w),
+      lerp(rig.antennaRPivot.group.rotation.y, 0.14, w),
+      lerp(rig.antennaRPivot.group.rotation.z, -0.18 - tiltWave * 0.12, w)
+    );
+  }
+
+  /**
+   * Blends CarrierR into a cheerful chuckling pose in Act 6 as the wooden door opens.
+   */
+  function applyAmusedPose(rig, { side, elapsed, weight }) {
+    if (weight <= 0.001) return;
+    const w = Math.max(0, Math.min(1, weight));
+    const chuckle = Math.abs(Math.sin(elapsed * 9.5));
+    const sway = Math.sin(elapsed * 3.4);
+
+    rig.stancePivot.position.y = lerp(rig.stancePivot.position.y, confusedFootLift, w);
+    rig.bodyPivot.position.set(
+      lerp(rig.bodyPivot.position.x, 0, w),
+      lerp(rig.bodyPivot.position.y, rig.bodyOrigin.y + chuckle * 0.0045, w),
+      lerp(rig.bodyPivot.position.z, rig.bodyOrigin.z, w)
+    );
+    rig.bodyPivot.scale.set(
+      lerp(rig.bodyPivot.scale.x, 1 - chuckle * 0.012, w),
+      lerp(rig.bodyPivot.scale.y, 1 + chuckle * 0.024, w),
+      lerp(rig.bodyPivot.scale.z, 1 - chuckle * 0.012, w)
+    );
+    rig.bodyPivot.rotation.set(
+      lerp(rig.bodyPivot.rotation.x, -0.70 - chuckle * 0.045, w),
+      lerp(rig.bodyPivot.rotation.y, sway * 0.06, w),
+      lerp(rig.bodyPivot.rotation.z, sway * 0.05, w)
+    );
+
+    const hindX = 0.68 + chuckle * 0.025;
+    const midX = 0.54 + chuckle * 0.02;
+    rig.hindLegLPivot.group.rotation.set(lerp(rig.hindLegLPivot.group.rotation.x, hindX, w), lerp(rig.hindLegLPivot.group.rotation.y, 0.06, w), lerp(rig.hindLegLPivot.group.rotation.z, 0.10, w));
+    rig.hindLegRPivot.group.rotation.set(lerp(rig.hindLegRPivot.group.rotation.x, hindX, w), lerp(rig.hindLegRPivot.group.rotation.y, -0.06, w), lerp(rig.hindLegRPivot.group.rotation.z, -0.10, w));
+    rig.midLegLPivot.group.rotation.set(lerp(rig.midLegLPivot.group.rotation.x, midX, w), lerp(rig.midLegLPivot.group.rotation.y, 0.12, w), lerp(rig.midLegLPivot.group.rotation.z, 0.16, w));
+    rig.midLegRPivot.group.rotation.set(lerp(rig.midLegRPivot.group.rotation.x, midX, w), lerp(rig.midLegRPivot.group.rotation.y, -0.12, w), lerp(rig.midLegRPivot.group.rotation.z, -0.16, w));
+
+    // Cheerful chuckled front arm bounce
+    const armBounce = -0.84 - chuckle * 0.18;
+    rig.frontLegLPivot.group.rotation.set(lerp(rig.frontLegLPivot.group.rotation.x, armBounce, w), lerp(rig.frontLegLPivot.group.rotation.y, -0.18, w), lerp(rig.frontLegLPivot.group.rotation.z, 0.14, w));
+    rig.frontLegRPivot.group.rotation.set(lerp(rig.frontLegRPivot.group.rotation.x, armBounce, w), lerp(rig.frontLegRPivot.group.rotation.y, 0.18, w), lerp(rig.frontLegRPivot.group.rotation.z, -0.14, w));
+
+    rig.headPivot.group.rotation.set(
+      lerp(rig.headPivot.group.rotation.x, 0.20 - chuckle * 0.08, w),
+      lerp(rig.headPivot.group.rotation.y, -side * 0.18 + sway * 0.06, w),
+      lerp(rig.headPivot.group.rotation.z, -side * 0.12 + sway * 0.08, w)
+    );
+
+    const antPerk = Math.sin(elapsed * 12.0) * 0.10;
+    rig.antennaLPivot.group.rotation.set(lerp(rig.antennaLPivot.group.rotation.x, 0.06 + antPerk, w), lerp(rig.antennaLPivot.group.rotation.y, -0.08, w), lerp(rig.antennaLPivot.group.rotation.z, 0.16, w));
+    rig.antennaRPivot.group.rotation.set(lerp(rig.antennaRPivot.group.rotation.x, 0.06 - antPerk, w), lerp(rig.antennaRPivot.group.rotation.y, 0.08, w), lerp(rig.antennaRPivot.group.rotation.z, -0.16, w));
+  }
+
+  /**
+   * Tucks CarrierL compactly crouched behind the opened wooden door in Act 6.
+   */
+  function applyHiddenBehindDoorPose(rig, { elapsed, weight }) {
+    if (weight <= 0.001) return;
+    const w = Math.max(0, Math.min(1, weight));
+    const breath = Math.sin(elapsed * 2.4) * 0.015;
+    rig.stancePivot.position.y = lerp(rig.stancePivot.position.y, confusedFootLift, w);
+    rig.bodyPivot.rotation.set(lerp(rig.bodyPivot.rotation.x, -0.34 + breath, w), lerp(rig.bodyPivot.rotation.y, 0, w), lerp(rig.bodyPivot.rotation.z, 0, w));
+    rig.headPivot.group.rotation.set(lerp(rig.headPivot.group.rotation.x, 0.18, w), lerp(rig.headPivot.group.rotation.y, 0.12, w), lerp(rig.headPivot.group.rotation.z, 0, w));
+    rig.frontLegLPivot.group.rotation.set(lerp(rig.frontLegLPivot.group.rotation.x, -0.92, w), lerp(rig.frontLegLPivot.group.rotation.y, -0.12, w), lerp(rig.frontLegLPivot.group.rotation.z, -0.10, w));
+    rig.frontLegRPivot.group.rotation.set(lerp(rig.frontLegRPivot.group.rotation.x, -0.92, w), lerp(rig.frontLegRPivot.group.rotation.y, 0.12, w), lerp(rig.frontLegRPivot.group.rotation.z, 0.10, w));
+    rig.antennaLPivot.group.rotation.set(lerp(rig.antennaLPivot.group.rotation.x, 0.48, w), 0, lerp(rig.antennaLPivot.group.rotation.z, 0.22, w));
+    rig.antennaRPivot.group.rotation.set(lerp(rig.antennaRPivot.group.rotation.x, 0.48, w), 0, lerp(rig.antennaRPivot.group.rotation.z, -0.22, w));
+  }
+
   function update(dt, elapsed) {
     if (state.mode === 'hidden') {
+      bubbleL.visible = false;
+      bubbleR.visible = false;
       state.grassPushL.set(0, -999, 0, 0);
       state.grassPushR.set(0, -999, 0, 0);
       return;
@@ -1346,7 +2345,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
 
       if (state.mode === 'entering' && t >= HEAVE_END + 0.16) {
         state.mode = 'holding';
-        if (state.targetAct === 3 && state.openPhase === 'closed') {
+        if ((state.targetAct === 3 || state.targetAct === 4 || state.targetAct === 5) && state.openPhase === 'closed') {
           state.openPhase = 'opening';
           state.openElapsed = 0;
         }
@@ -1391,18 +2390,24 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
 
       const alignT = smoothstep(0.86, 1.18, t);
       let runBlendL = 1.0 - smoothstep(0.90, 1.18, t);
-      const runBlendR = 1.0 - smoothstep(0.90, 1.18, t);
+      let runBlendR = 1.0 - smoothstep(0.90, 1.18, t);
 
       tmpPosL.set(lerp(dashPosLx, bracePosL.x, alignT), 0, lerp(dashPosLz, bracePosL.z, alignT));
       tmpPosR.set(lerp(dashPosRx, bracePosR.x, alignT), 0, lerp(dashPosRz, bracePosR.z, alignT));
       let yawL = lerpAngle(travelYaw, braceYawL, alignT);
-      const yawR = lerpAngle(travelYaw, braceYawR, alignT);
+      let yawR = lerpAngle(travelYaw, braceYawR, alignT);
 
       let runPhaseL = t * 24.0;
-      const runPhaseR = t * 24.0;
+      let runPhaseR = t * 24.0;
       let holdIntensityL = smoothstep(1.50, 1.90, t);
-      const holdIntensityR = smoothstep(1.50, 1.90, t);
+      let holdIntensityR = smoothstep(1.50, 1.90, t);
       let extraStrainR = 0;
+      let confusedWeightL = 0;
+      let confusedWeightR = 0;
+      let amusedWeightR = 0;
+      let hideWeightL = 0;
+      let doorCalm = 0;
+      let doorUpright = 0;
 
       // =========================================================================
       // ACT 3 BOOK-OPENING CHOREOGRAPHY (CarrierR stays put; CarrierL opens book & props from behind!)
@@ -1468,7 +2473,13 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           runPhaseL = ot * 24.0;
           extraStrainR = 0.2 * (1 - u);
         } else {
-          state.openPhase = 'open';
+          if (state.targetAct === 4 || state.targetAct === 5) {
+            bookParts.setDoorVisualState({ prepared: true, closed: false, shutterOpacity: 1 });
+            state.openPhase = 'doorClosing';
+            state.openElapsed = 0;
+          } else {
+            state.openPhase = 'open';
+          }
           coverTargetAngle = BOOK_OPEN_ANGLE;
           tmpPosL.copy(openBracePosL);
           yawL = openBraceYawL;
@@ -1484,6 +2495,205 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         runBlendL = 0;
         holdIntensityL = 1;
         state.openAngle = BOOK_OPEN_ANGLE;
+      } else if (state.openPhase === 'doorClosing') {
+        // Act 5: door is already mounted on the back face before closing begins!
+        // CarrierL swings the door shut (0.36..1.24s), then both grasshoppers walk beside
+        // the steady upright PULLSH door and scratch their heads in confusion.
+        state.openElapsed += dt;
+        const ct = state.openElapsed;
+
+        if (ct < 0.36) {
+          const u = easeInOutQuad(ct / 0.36);
+          state.openAngle = BOOK_OPEN_ANGLE;
+          tmpPosL.set(
+            lerp(openBracePosL.x, doorPushStartPosL.x, u),
+            0,
+            lerp(openBracePosL.z, doorPushStartPosL.z, u)
+          );
+          yawL = lerpAngle(openBraceYawL, doorPushStartYawL, u);
+          runBlendL = 0.45 * Math.sin(u * Math.PI);
+          holdIntensityL = 1 - u * 0.6;
+          runPhaseL = ct * 22.0;
+          bookParts.setDoorVisualState({ prepared: true, closed: false, shutterOpacity: 1 });
+        } else if (ct < 1.24) {
+          const u = easeInOutQuad((ct - 0.36) / 0.88);
+          state.openAngle = lerp(BOOK_OPEN_ANGLE, 0, u);
+          const arcLx = hingeLocalX + BOOK_W * 0.78 * Math.cos(state.openAngle);
+          const arcLz = hingeLocalZ - BOOK_W * 0.78 * Math.sin(state.openAngle);
+          const normalOutX = Math.sin(state.openAngle);
+          const normalOutZ = Math.cos(state.openAngle);
+          tmpPosL.copy(bookLocalToWorldXZ(arcLx + normalOutX * 0.48, arcLz + normalOutZ * 0.48));
+          tmpArcTarget.copy(bookLocalToWorldXZ(arcLx, arcLz));
+          yawL = Math.atan2(tmpArcTarget.x - tmpPosL.x, tmpArcTarget.z - tmpPosL.z);
+          runBlendL = 0.56;
+          holdIntensityL = 0.35;
+          runPhaseL = ct * 24.0;
+          doorCalm = smoothstep(0.45, 1.10, ct);
+          doorUpright = smoothstep(0.88, 1.42, ct);
+          holdIntensityR = 1.0 - smoothstep(0.92, 1.24, ct);
+          bookParts.setDoorVisualState({ prepared: true, closed: false, shutterOpacity: 1 });
+        } else if (ct < 1.92) {
+          state.openAngle = 0;
+          const u = easeInOutQuad((ct - 1.24) / 0.68);
+          const mt = 1 - u;
+
+          tmpPosL.set(
+            mt * mt * doorPushEndPosL.x + 2 * mt * u * doorWalkMidL.x + u * u * doorStandPosL.x,
+            0,
+            mt * mt * doorPushEndPosL.z + 2 * mt * u * doorWalkMidL.z + u * u * doorStandPosL.z
+          );
+          const tanLx = 2 * mt * (doorWalkMidL.x - doorPushEndPosL.x) + 2 * u * (doorStandPosL.x - doorWalkMidL.x);
+          const tanLz = 2 * mt * (doorWalkMidL.z - doorPushEndPosL.z) + 2 * u * (doorStandPosL.z - doorWalkMidL.z);
+          yawL = lerpAngle(Math.atan2(tanLx, tanLz), doorStandYawL, smoothstep(0.50, 1.0, u));
+          runBlendL = (1 - smoothstep(0.55, 0.92, u)) * 0.82;
+          holdIntensityL = 0;
+          runPhaseL = ct * 24.0;
+
+          tmpPosR.set(
+            mt * mt * bracePosR.x + 2 * mt * u * doorWalkMidR.x + u * u * doorStandPosR.x,
+            0,
+            mt * mt * bracePosR.z + 2 * mt * u * doorWalkMidR.z + u * u * doorStandPosR.z
+          );
+          const tanRx = 2 * mt * (doorWalkMidR.x - bracePosR.x) + 2 * u * (doorStandPosR.x - doorWalkMidR.x);
+          const tanRz = 2 * mt * (doorWalkMidR.z - bracePosR.z) + 2 * u * (doorStandPosR.z - doorWalkMidR.z);
+          yawR = lerpAngle(Math.atan2(tanRx, tanRz), doorStandYawR, smoothstep(0.45, 1.0, u));
+          runBlendR = (1 - smoothstep(0.50, 0.90, u)) * 0.78;
+          holdIntensityR = 0;
+          runPhaseR = ct * 24.0;
+
+          confusedWeightL = smoothstep(0.58, 1.0, u);
+          confusedWeightR = smoothstep(0.55, 1.0, u);
+          doorCalm = 1;
+          doorUpright = smoothstep(0.88, 1.42, ct);
+          const shutterFade = 1 - smoothstep(1.26, 1.58, ct);
+          bookParts.setDoorVisualState({ prepared: true, closed: true, shutterOpacity: shutterFade });
+        } else {
+          if (state.targetAct === 5) {
+            state.openPhase = 'doorOpening';
+            state.openElapsed = 0;
+            bookParts.setDoorVisualState({ prepared: true, closed: false });
+          } else {
+            state.openPhase = 'door';
+            bookParts.setDoorVisualState({ prepared: true, closed: true });
+          }
+          state.openAngle = 0;
+          tmpPosL.copy(doorStandPosL);
+          yawL = doorStandYawL;
+          runBlendL = 0;
+          holdIntensityL = 0;
+          confusedWeightL = 1;
+
+          tmpPosR.copy(doorStandPosR);
+          yawR = doorStandYawR;
+          runBlendR = 0;
+          holdIntensityR = 0;
+          confusedWeightR = 1;
+
+          doorCalm = 1;
+          doorUpright = 1;
+        }
+      } else if (state.openPhase === 'door') {
+        state.openAngle = 0;
+        tmpPosL.copy(doorStandPosL);
+        yawL = doorStandYawL;
+        runBlendL = 0;
+        holdIntensityL = 0;
+        confusedWeightL = 1;
+
+        tmpPosR.copy(doorStandPosR);
+        yawR = doorStandYawR;
+        runBlendR = 0;
+        holdIntensityR = 0;
+        confusedWeightR = 1;
+
+        doorCalm = 1;
+        doorUpright = 1;
+        bookParts.setDoorVisualState({ prepared: true, closed: true });
+      } else if (state.openPhase === 'doorOpening') {
+        // Act 6: CarrierL walks up and opens the wooden door like a book into the two-page spread, then hides behind it!
+        state.openElapsed += dt;
+        const ot = state.openElapsed;
+        bookParts.setDoorVisualState({ prepared: true, closed: false });
+        doorCalm = 1;
+        doorUpright = 1;
+
+        tmpPosR.copy(doorStandPosR);
+        yawR = doorStandYawR;
+        runBlendR = 0;
+        holdIntensityR = 0;
+
+        if (ot < 0.44) {
+          const u = easeInOutQuad(ot / 0.44);
+          const mt = 1 - u;
+          state.openAngle = 0;
+          tmpPosL.set(
+            mt * mt * doorStandPosL.x + 2 * mt * u * doorOpenWalkMidL.x + u * u * doorPushEndPosL.x,
+            0,
+            mt * mt * doorStandPosL.z + 2 * mt * u * doorOpenWalkMidL.z + u * u * doorPushEndPosL.z
+          );
+          const tanLx = 2 * mt * (doorOpenWalkMidL.x - doorStandPosL.x) + 2 * u * (doorPushEndPosL.x - doorOpenWalkMidL.x);
+          const tanLz = 2 * mt * (doorOpenWalkMidL.z - doorStandPosL.z) + 2 * u * (doorPushEndPosL.z - doorOpenWalkMidL.z);
+          yawL = Math.atan2(tanLx, tanLz);
+          runBlendL = 0.84 * Math.sin(u * Math.PI * 0.85 + 0.15);
+          holdIntensityL = 0;
+          runPhaseL = ot * 25.0;
+          confusedWeightR = 1 - smoothstep(0.0, 0.36, ot);
+        } else if (ot < 1.32) {
+          const u = easeInOutQuad((ot - 0.44) / 0.88);
+          state.openAngle = BOOK_OPEN_ANGLE * u;
+          const arcLx = hingeLocalX + BOOK_W * 0.78 * Math.cos(state.openAngle);
+          const arcLz = hingeLocalZ - BOOK_W * 0.78 * Math.sin(state.openAngle);
+          const normalOutX = Math.sin(state.openAngle);
+          const normalOutZ = Math.cos(state.openAngle);
+          tmpPosL.copy(bookLocalToWorldXZ(arcLx + normalOutX * 0.48, arcLz + normalOutZ * 0.48));
+          tmpArcTarget.copy(bookLocalToWorldXZ(arcLx, arcLz));
+          yawL = Math.atan2(tmpArcTarget.x - tmpPosL.x, tmpArcTarget.z - tmpPosL.z);
+          runBlendL = 0.56;
+          holdIntensityL = 0.35;
+          runPhaseL = ot * 24.0;
+          amusedWeightR = smoothstep(0.55, 1.0, u);
+        } else if (ot < 1.84) {
+          const u = easeInOutQuad((ot - 1.32) / 0.52);
+          state.openAngle = BOOK_OPEN_ANGLE;
+          tmpPosL.set(
+            lerp(doorPushStartPosL.x, doorHidePosL.x, u),
+            0,
+            lerp(doorPushStartPosL.z, doorHidePosL.z, u)
+          );
+          const walkYaw = Math.atan2(doorHidePosL.x - doorPushStartPosL.x, doorHidePosL.z - doorPushStartPosL.z);
+          yawL = lerpAngle(walkYaw, doorHideYawL, smoothstep(0.45, 1.0, u));
+          runBlendL = (1 - smoothstep(0.50, 0.92, u)) * 0.82;
+          holdIntensityL = 0;
+          runPhaseL = ot * 24.0;
+          hideWeightL = smoothstep(0.35, 1.0, u);
+          amusedWeightR = 1;
+        } else {
+          state.openPhase = 'doorOpen';
+          state.openAngle = BOOK_OPEN_ANGLE;
+          tmpPosL.copy(doorHidePosL);
+          yawL = doorHideYawL;
+          runBlendL = 0;
+          holdIntensityL = 0;
+          hideWeightL = 1;
+          amusedWeightR = 1;
+        }
+      } else if (state.openPhase === 'doorOpen') {
+        state.openAngle = BOOK_OPEN_ANGLE;
+        bookParts.setDoorVisualState({ prepared: true, closed: false });
+        doorCalm = 1;
+        doorUpright = 1;
+
+        tmpPosL.copy(doorHidePosL);
+        yawL = doorHideYawL;
+        runBlendL = 0;
+        holdIntensityL = 0;
+        hideWeightL = 1;
+
+        tmpPosR.copy(doorStandPosR);
+        yawR = doorStandYawR;
+        runBlendR = 0;
+        holdIntensityR = 0;
+        amusedWeightR = 1;
       } else if (state.openPhase === 'closing') {
         state.openElapsed += dt;
         const ct = state.openElapsed;
@@ -1532,7 +2742,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       frontCoverHinge.rotation.y = state.openAngle;
       const openProgress = Math.max(0, Math.min(1, state.openAngle / BOOK_OPEN_ANGLE));
       gutterBridge.visible = openProgress > 0.62;
-      if (openProgress > 0.08) {
+      if (openProgress > 0.08 && state.openPhase !== 'doorOpening' && state.openPhase !== 'doorOpen' && state.openPhase !== 'doorClosing') {
         bookParts.updateLeftPageAnimation(elapsed);
       }
       const pagesMoving = openProgress > 0.03 && openProgress < 0.97;
@@ -1590,6 +2800,10 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         buckleAmt: Math.min(1, buckleCurveR + extraStrainR),
         runPhase: runPhaseR,
       });
+      applyConfusedPose(carrierL, { side: -1, elapsed, weight: confusedWeightL });
+      applyConfusedPose(carrierR, { side: 1, elapsed, weight: confusedWeightR });
+      applyAmusedPose(carrierR, { side: 1, elapsed, weight: amusedWeightR });
+      applyHiddenBehindDoorPose(carrierL, { elapsed, weight: hideWeightL });
 
       // 2. Book Grounding & Rear-Propped Upright Kinematics
       // Smoothly emerge from behind the Game Boy (tiny scale-in hidden behind shell in first 0.14s)
@@ -1604,9 +2818,9 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           ? Math.sin(((t - (HEAVE_START + (HEAVE_END - HEAVE_START) * 0.65)) / 0.42) * Math.PI) * 0.055 * Math.exp(-Math.max(0, t - 1.42) * 4.5)
           : 0;
 
-      // Sympathetic micro-tremor & backward lean wobble when closed (Act 2),
-      // smoothly damped to 0 when the book opens (Act 3) so slide text on the open pages never shakes!
-      const bookShakeScale = 1.0 - smoothstep(0.05, 0.35, openProgress);
+      // Sympathetic micro-tremor & backward lean wobble when closed (Act 3),
+      // smoothly damped to 0 when open (Act 4) or standing upright as the PULLSH door (Act 5)!
+      const bookShakeScale = (1.0 - smoothstep(0.05, 0.35, openProgress)) * (1.0 - doorCalm);
       const tremorMicroPitch =
         (Math.sin(elapsed * 33.0) * 0.005 + Math.cos(elapsed * 51.0) * 0.003) *
         holdIntensity *
@@ -1619,12 +2833,13 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         (1 + (buckleCurveL + buckleCurveR) * 1.2 + state.pokeJolt * 1.4);
 
       // When a grasshopper behind the book buckles, the heavy book leans a bit further BACK onto them
-      // (disabled once open so the double-page spread stays rock-steady for reading text!)
+      // (disabled once open or transformed into the steady freestanding door!)
       const buckleLeanBack = (-(buckleCurveL + buckleCurveR) * 0.048 - settleSquash * 0.025) * bookShakeScale;
       const buckleRoll = (buckleCurveL - buckleCurveR) * 0.026 * bookShakeScale;
 
+      const settledBookPitch = lerp(BOOK_REST_PITCH, 0.0, doorUpright);
       const targetPitch =
-        lerp(-1.22, BOOK_REST_PITCH, heaveEase) +
+        lerp(-1.22, settledBookPitch, heaveEase) +
         overshoot +
         buckleLeanBack +
         tremorMicroPitch;
@@ -1667,6 +2882,87 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         sweatR.update(dt, false, tmpHeadWorld, tmpOutDir);
       }
 
+      // 3b. Act 5 & Act 6 comic speech bubbles above the grasshoppers
+      const isAct5Bubbles = state.mode === 'holding' && (state.openPhase === 'doorClosing' || state.openPhase === 'door');
+      const isAct6Bubble = state.mode === 'holding' && (state.openPhase === 'doorOpening' || state.openPhase === 'doorOpen');
+      if (isAct5Bubbles || isAct6Bubble) {
+        const popCurve = (u) => {
+          if (u <= 0) return 0;
+          if (u >= 1) return 1;
+          return Math.sin(u * Math.PI * 0.72) / Math.sin(Math.PI * 0.72);
+        };
+        const uL = isAct5Bubbles
+          ? (state.openPhase === 'door' ? 1 : Math.max(0, Math.min(1, (state.openElapsed - 1.62) / 0.28)))
+          : 0;
+        const uR = isAct5Bubbles
+          ? (state.openPhase === 'door' ? 1 : Math.max(0, Math.min(1, (state.openElapsed - 1.74) / 0.28)))
+          : (state.openPhase === 'doorOpen' ? 1 : Math.max(0, Math.min(1, (state.openElapsed - 1.48) / 0.26)));
+        const sL = popCurve(uL);
+        const sR = popCurve(uR);
+
+        if (sL > 0.01 || sR > 0.01) {
+          carrierL.rigRoot.updateMatrixWorld(true);
+          carrierR.rigRoot.updateMatrixWorld(true);
+        }
+
+        if (sL > 0.01) {
+          carrierL.headPivot.group.getWorldPosition(tmpHeadWorld);
+          const pulseL = 1 + Math.sin(elapsed * 3.1) * 0.025;
+          bubbleL.visible = true;
+          bubbleL.position.set(
+            tmpHeadWorld.x - 0.13,
+            tmpHeadWorld.y + 0.58 + Math.sin(elapsed * 2.5) * 0.018,
+            tmpHeadWorld.z + 0.04
+          );
+          bubbleL.scale.set(0.43 * sL * pulseL, 0.376 * sL * pulseL, 1);
+          bubbleMatL.rotation = Math.sin(elapsed * 1.9) * 0.075;
+        } else {
+          bubbleL.visible = false;
+        }
+
+        if (sR > 0.01) {
+          carrierR.headPivot.group.getWorldPosition(tmpHeadWorld);
+          bubbleR.visible = true;
+
+          if (isAct6Bubble) {
+            if (bubbleMatR.map !== laughEmojiTexR) {
+              bubbleMatR.map = laughEmojiTexR;
+            }
+            // Playful comic jitter & squash-and-stretch shake for the laughing ">_<" emoji bubble
+            const jitterX = Math.sin(elapsed * 34.0) * 0.011 + Math.cos(elapsed * 53.0) * 0.006;
+            const jitterY = Math.cos(elapsed * 39.0) * 0.010 + Math.sin(elapsed * 61.0) * 0.005;
+            const squashX = 1 + Math.sin(elapsed * 18.0) * 0.065;
+            const squashY = 1 - Math.sin(elapsed * 18.0) * 0.055;
+            bubbleR.position.set(
+              tmpHeadWorld.x + 0.08 + jitterX,
+              tmpHeadWorld.y + 0.58 + jitterY,
+              tmpHeadWorld.z + 0.04
+            );
+            bubbleR.scale.set(0.44 * sR * squashX, 0.385 * sR * squashY, 1);
+            bubbleMatR.rotation = Math.sin(elapsed * 22.0) * 0.13 + Math.cos(elapsed * 37.0) * 0.05;
+          } else {
+            const tangleIdx = Math.floor(elapsed * 7.5) % tangleFramesR.length;
+            if (bubbleMatR.map !== tangleFramesR[tangleIdx]) {
+              lastTangleFrameIdx = tangleIdx;
+              bubbleMatR.map = tangleFramesR[tangleIdx];
+            }
+            const pulseR = 1 + Math.sin(elapsed * 3.1 + 1.4) * 0.025;
+            bubbleR.position.set(
+              tmpHeadWorld.x + 0.08,
+              tmpHeadWorld.y + 0.58 + Math.sin(elapsed * 2.5 + 1.4) * 0.018,
+              tmpHeadWorld.z + 0.04
+            );
+            bubbleR.scale.set(0.43 * sR * pulseR, 0.376 * sR * pulseR, 1);
+            bubbleMatR.rotation = Math.sin(elapsed * 1.9 + 1.4) * 0.075;
+          }
+        } else {
+          bubbleR.visible = false;
+        }
+      } else {
+        bubbleL.visible = false;
+        bubbleR.visible = false;
+      }
+
       // 4. Live meadow grass parting around both grasshoppers' feet (so trembling legs shine clearly!)
       const pushStrength = lerp(0.75, 0.92, holdIntensity) * smoothstep(0.06, 0.25, t);
       state.grassPushL.set(tmpPosL.x, tmpPosL.y, tmpPosL.z, pushStrength);
@@ -1680,6 +2976,8 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     //   0.26s .. 0.86s : Scurry swiftly back behind the Game Boy and hide cleanly
     // =========================================================================
     if (state.mode === 'exiting') {
+      bubbleL.visible = false;
+      bubbleR.visible = false;
       state.t += dt;
       const t = state.t;
 
@@ -1787,11 +3085,13 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     bookGroup: bookHolder,
     grassPushL: state.grassPushL,
     grassPushR: state.grassPushR,
+    setMode,
     setTargetAct,
     activate,
     deactivate,
     triggerStrainJolt,
     isActive: () => state.mode === 'entering' || state.mode === 'holding',
+    isOpen: () => state.mode === 'holding' && (state.openPhase === 'open' || (state.openPhase === 'opening' && state.openElapsed >= 1.26)),
     update,
   };
 }

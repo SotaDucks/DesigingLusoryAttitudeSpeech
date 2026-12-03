@@ -13,12 +13,21 @@ import { createTuningPanel } from './tuning-panel.js';
 import { damp, fbm2D, getTerrainHeight } from './utils.js';
 
 // =========================================================
-// Per-Act Registry (extensible to Act 3, Act 4, ... with full parameter isolation)
+// Per-Act Registry (extensible to Act 5, Act 6, ... with full parameter isolation)
+//   Act 1: Cover (Game Boy mini-game + Cover Title)
+//   Act 2: Self-Introduction (Game Boy displays cutout speaker portrait)
+//   Act 3: Book Delivery (two grasshoppers run out & prop closed book on ground)
+//   Act 4: Open Book Spread (left grasshopper opens book & props from behind)
+//   Act 5: PULLSH Door (cover closes into wooden door; carriers scratch heads in confusion)
+//   Act 6: Open Door Laugh (left grasshopper opens wooden door & hides; right laughs with >_< emoji)
 // =========================================================
 const ACTS = [
-  { id: '1', label: '第 1 幕', defaultSceneOverrides: {} },
-  { id: '2', label: '第 2 幕', inheritFromActId: '1', defaultSceneOverrides: { scrimOpacity: 0 } },
-  { id: '3', label: '第 3 幕', inheritFromActId: '2', defaultSceneOverrides: {} },
+  { id: '1', label: '第 1 幕', bookMode: 'hidden', lcdMode: 'game', defaultSceneOverrides: {} },
+  { id: '2', label: '第 2 幕', bookMode: 'hidden', lcdMode: 'intro', inheritFromActId: '1', defaultSceneOverrides: { scrimOpacity: 0 } },
+  { id: '3', label: '第 3 幕', bookMode: 'closed', lcdMode: 'game', inheritFromActId: '1', defaultSceneOverrides: { scrimOpacity: 0 } },
+  { id: '4', label: '第 4 幕', bookMode: 'open', lcdMode: 'game', inheritFromActId: '3', defaultSceneOverrides: {} },
+  { id: '5', label: '第 5 幕', bookMode: 'door', lcdMode: 'game', inheritFromActId: '4', defaultSceneOverrides: { cameraYawOffset: 0.30, cameraOffsetZ: 4.55 } },
+  { id: '6', label: '第 6 幕', bookMode: 'doorOpen', lcdMode: 'game', inheritFromActId: '5', defaultSceneOverrides: { cameraYawOffset: 0.35, cameraOffsetZ: 4.75 } },
 ];
 
 const presentation = await openPresentationStore();
@@ -27,8 +36,10 @@ const scrimEl = document.querySelector('.editorial-scrim');
 
 let currentActIndex = 0;
 let currentActId = ACTS[0].id;
+let gameboyRef = null;
 let bookAct = null;
 let textSwapTimer = null;
+let pendingBookOpenReveal = null;
 
 function getActBaseScene(actDef, fallbackScene) {
   if (actDef.inheritFromActId) {
@@ -113,8 +124,9 @@ function setActIndex(nextIndex) {
   currentActId = actDef.id;
 
   document.body.dataset.act = currentActId;
-  document.body.classList.toggle('is-act-2', currentActId === '2');
-  document.body.classList.toggle('is-act-3', currentActId === '3');
+  for (const act of ACTS) {
+    document.body.classList.toggle(`is-act-${act.id}`, currentActId === act.id);
+  }
 
   // Switch Scene Studio to the target act's completely isolated scene parameters
   const act1SceneNow = presentation.getAct('1').scene ?? act1ResolvedScene;
@@ -125,11 +137,17 @@ function setActIndex(nextIndex) {
   });
   textPanel.setActLabel(actDef.label);
 
+  // Trigger act-specific 3D choreography & Game Boy LCD screen mode
+  gameboyRef?.setScreenMode(actDef.lcdMode);
+  bookAct?.setMode(actDef.bookMode);
+
   // Smoothly transition the text layer to the target act's isolated textLayout
   clearTimeout(textSwapTimer);
+  pendingBookOpenReveal = null;
   editableText.deselectAll();
-  const applyTargetText = () => {
-    textSwapTimer = null;
+  const waitForBookOpen = actDef.bookMode === 'open';
+
+  const revealTargetText = () => {
     editableText.setActLayout(actDef.id, nextData.textLayout, {
       fallbackToDefaults: actDef.id === '1',
     });
@@ -138,16 +156,28 @@ function setActIndex(nextIndex) {
     });
   };
 
+  const applyTargetText = () => {
+    textSwapTimer = null;
+    if (waitForBookOpen && bookAct && !bookAct.isOpen()) {
+      // Clear previous act's text while waiting so nothing flashes before the book opens
+      editableText.setActLayout(actDef.id, [], { fallbackToDefaults: false });
+      pendingBookOpenReveal = revealTargetText;
+      return;
+    }
+    revealTargetText();
+  };
+
   if (prevHasText) {
     coverOverlay.classList.add('is-act-switching');
     textSwapTimer = setTimeout(applyTargetText, 340);
   } else {
+    // Snap overlay to hidden without transitioning 1 -> 0 so new text never flashes on entry
+    coverOverlay.style.transition = 'none';
     coverOverlay.classList.add('is-act-switching');
+    void coverOverlay.offsetWidth;
+    coverOverlay.style.transition = '';
     applyTargetText();
   }
-
-  // Trigger act-specific 3D choreography (Act 1: hidden, Act 2: closed propped, Act 3: opened propped)
-  bookAct?.setTargetAct(Number(currentActId));
 }
 
 window.lusoryPresentation = {
@@ -284,6 +314,8 @@ async function init() {
 
   // 6. Classic DMG-01 Game Boy planted vertically & reclined in the right-center meadow
   const gameboy = createGameBoy();
+  gameboyRef = gameboy;
+  gameboy.setScreenMode(ACTS[currentActIndex].lcdMode);
   enableHeroShadowLayer(gameboy.group);
   scene.add(gameboy.group);
 
@@ -294,7 +326,7 @@ async function init() {
     enableHeroShadowLayer(grasshopper.group);
     scene.add(grasshopper.group);
 
-    // 7b. Act 2: Two carrier grasshoppers + hardcover "The Grasshopper: Games, Life and Utopia"
+    // 7b. Act 3 & 4: Two carrier grasshoppers + openable hardcover "The Grasshopper: Games, Life and Utopia"
     bookAct = await createBookAct(
       grasshopper.assets,
       grasshopper.worldScale,
@@ -302,9 +334,7 @@ async function init() {
     );
     enableHeroShadowLayer(bookAct.group);
     scene.add(bookAct.group);
-    if (Number(currentActId) >= 2) {
-      bookAct.setTargetAct(Number(currentActId));
-    }
+    bookAct.setMode(ACTS[currentActIndex].bookMode);
   } catch (err) {
     console.error('Failed to load grasshopper.fbx or Act 2 book:', err);
   }
@@ -621,6 +651,11 @@ async function init() {
       bookAct.update(dt, elapsed);
       environment.pushUniformA.copy(bookAct.grassPushL);
       environment.pushUniformB.copy(bookAct.grassPushR);
+      if (pendingBookOpenReveal && bookAct.isOpen()) {
+        const reveal = pendingBookOpenReveal;
+        pendingBookOpenReveal = null;
+        reveal();
+      }
     }
     updateCursorGrassPush(dt);
     editableText.updateAmbient(dt, !textPanel.isOpen());
