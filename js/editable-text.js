@@ -169,18 +169,18 @@ export function createEditableTextLayer(cover, { initialLayout, initialActId = '
     box.style.top = `${item.yPct}%`;
     box.style.setProperty('--frame-accent-rgb', rgbaChannels(item.frameAnimColor));
     if (item.kind === 'divider') {
-      content.style.width = `max(18px, ${item.widthVw}vw)`;
+      content.style.width = `max(18px, ${item.widthVw}cqw)`;
       const rgb = rgbaChannels(item.dividerColor);
       content.style.background = `linear-gradient(90deg, rgba(${rgb}, ${item.dividerOpacity}), rgba(${rgb}, ${item.dividerOpacity * 0.12}))`;
       return;
     }
 
-    box.style.width = item.widthVw === null ? '' : `${item.widthVw}vw`;
-    box.style.minHeight = item.heightVh === null ? '' : `${item.heightVh}vh`;
+    box.style.width = item.widthVw === null ? '' : `${item.widthVw}cqw`;
+    box.style.minHeight = item.heightVh === null ? '' : `${item.heightVh}cqh`;
     box.style.justifyContent = item.verticalAlign;
     Object.assign(content.style, {
       fontFamily: FONT_FAMILIES[item.fontFamily],
-      fontSize: `max(6px, ${item.fontSizeVw}vw)`,
+      fontSize: `max(6px, ${item.fontSizeVw}cqw)`,
       fontWeight: item.fontWeight,
       fontStyle: item.italic ? 'italic' : 'normal',
       textDecorationLine: item.underline ? 'underline' : 'none',
@@ -684,8 +684,7 @@ export function createEditableTextLayer(cover, { initialLayout, initialActId = '
   function addText(value = '输入文字', edit = true) {
     if (interaction) return;
     const count = layout.filter(item => item.kind === 'text').length % 5;
-    const y = stageWidth() <= 640 ? 37 : 65;
-    insertBox(newTextBox(freshId(), { text: value, xPct: 8 + count * 1.4, yPct: y + count * 2.5 }), edit);
+    insertBox(newTextBox(freshId(), { text: value, xPct: 8 + count * 1.4, yPct: 65 + count * 2.5 }), edit);
   }
 
   function deleteSelection() {

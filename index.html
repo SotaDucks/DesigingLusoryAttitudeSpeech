@@ -26,13 +26,16 @@
   </script>
 </head>
 <body class="is-loading">
-  <!-- Full-bleed 3D Diorama Canvas -->
-  <div id="scene-container" aria-label="Interactive 3D miniature diorama of a grasshopper playing a Game Boy"></div>
+  <!-- Strict 16:9 Presentation Stage centered inside any browser viewport -->
+  <div class="presentation-stage" id="presentation-stage">
+    <!-- Full-bleed 3D Diorama Canvas inside the 16:9 stage -->
+    <div id="scene-container" aria-label="Interactive 3D miniature diorama of a grasshopper playing a Game Boy"></div>
 
-  <!-- Soft atmospheric left vignette enhancing typography legibility without boxing the 3D scene -->
-  <div class="editorial-scrim" aria-hidden="true"></div>
+    <!-- Soft atmospheric left vignette enhancing typography legibility without boxing the 3D scene -->
+    <div class="editorial-scrim" aria-hidden="true"></div>
 
-  <main class="cover-overlay" id="cover-overlay" aria-label="Presentation cover"></main>
+    <main class="cover-overlay" id="cover-overlay" aria-label="Presentation cover"></main>
+  </div>
 
   <script type="module" src="./js/main.js"></script>
 </body>

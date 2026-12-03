@@ -39,7 +39,9 @@ function rounded(value) {
   return Math.round(value * 100) / 100;
 }
 
-export function createTextPanel(editor) {
+export function createTextPanel(editor, { acts = [], initialActId = '1', onSelectAct } = {}) {
+  const initialAct = acts.find(a => a.id === String(initialActId)) ?? acts[0];
+  const initialLabel = initialAct?.label ?? '第 1 幕';
   const panel = document.createElement('aside');
   panel.id = 'text-drawer';
   panel.className = 'tuning-drawer text-drawer';
@@ -50,7 +52,7 @@ export function createTextPanel(editor) {
   panel.innerHTML = `
     <div class="tuning-header">
       <div>
-        <h2 class="tuning-title" id="text-drawer-title">文字编辑 <span class="act-badge" data-act-badge>第 1 幕</span></h2>
+        <h2 class="tuning-title" id="text-drawer-title">文字编辑 <span class="act-badge" data-act-badge>${initialLabel}</span></h2>
         <p class="tuning-hint">按 <kbd>T</kbd> 收起</p>
         <p class="tuning-save-status" data-project-save-status role="status"></p>
       </div>
@@ -59,6 +61,13 @@ export function createTextPanel(editor) {
         <button type="button" class="tuning-btn" data-action="redo" title="Ctrl + Shift + Z">重做</button>
         <button type="button" class="tuning-close" data-action="close" aria-label="关闭文字编辑">×</button>
       </div>
+    </div>
+    <div class="act-switcher" data-act-switcher${acts.length ? '' : ' hidden'}>
+      <div class="act-switcher-head">
+        <span>幕次快速跳转</span>
+        <span>共 ${acts.length} 幕 · 点击直达</span>
+      </div>
+      <div class="act-switcher-grid" role="group" aria-label="切换演讲幕次"></div>
     </div>
     <div class="tuning-body text-panel-body">
       <label class="text-field text-object-picker">
@@ -303,12 +312,43 @@ export function createTextPanel(editor) {
   buttons.front.addEventListener('click', () => editor.moveLayer(true));
   buttons.back.addEventListener('click', () => editor.moveLayer(false));
   const actBadge = panel.querySelector('[data-act-badge]');
+  const actGrid = panel.querySelector('.act-switcher-grid');
+  const actButtons = new Map();
+  for (const act of acts) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'act-switch-btn';
+    btn.dataset.actId = String(act.id);
+    btn.textContent = act.label;
+    btn.title = act.title ? `${act.label} · ${act.title}（点击直接跳转）` : `${act.label}（点击直接跳转）`;
+    btn.addEventListener('click', () => {
+      onSelectAct?.(act.id);
+      btn.blur();
+    });
+    actGrid.appendChild(btn);
+    actButtons.set(String(act.id), btn);
+  }
+
+  function setActiveAct(actId, label) {
+    const activeId = String(actId);
+    const resolvedLabel = label ?? acts.find(a => String(a.id) === activeId)?.label;
+    if (actBadge && resolvedLabel) actBadge.textContent = resolvedLabel;
+    for (const [id, btn] of actButtons) {
+      const active = id === activeId;
+      btn.classList.toggle('is-active', active);
+      if (active) btn.setAttribute('aria-current', 'step');
+      else btn.removeAttribute('aria-current');
+    }
+  }
+  setActiveAct(initialActId, initialLabel);
+
   editor.onChange(sync);
 
   return {
     isOpen: () => open,
     toggle: () => setOpen(!open),
     close: () => setOpen(false),
+    setActiveAct,
     setActLabel(label) {
       if (actBadge) actBadge.textContent = label;
     },

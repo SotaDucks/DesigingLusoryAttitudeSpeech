@@ -238,10 +238,28 @@ function createInteractiveLcdScreen() {
     popups: [],
   };
 
-  function setMode(nextMode) {
+  function setMode(nextMode, { instant = false } = {}) {
     const target = nextMode === 'intro' ? 'intro' : 'game';
-    if (target === state.mode) return;
+    if (!instant && target === state.mode) return;
     state.mode = target;
+    if (instant) {
+      state.shownMode = target;
+      state.wipeTimer = 0;
+      state.introSweepElapsed = 0;
+      state.glitchIntensity = 0;
+      state.pressFlash = 0;
+      if (target === 'intro') {
+        state.introPhase = 'idle_photo';
+        state.introPhaseTimer = nextRandomGlitchDelay();
+        state.photoReveal = 1;
+      } else {
+        state.introPhase = 'init_hold';
+        state.introPhaseTimer = INTRO_INITIAL_HOLD;
+        state.photoReveal = 0;
+      }
+      state.forceRedraw = true;
+      return;
+    }
     state.wipeTimer = state.wipeDuration;
     state.introPhase = 'init_hold';
     state.introPhaseTimer = INTRO_INITIAL_HOLD;

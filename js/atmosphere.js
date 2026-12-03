@@ -351,7 +351,12 @@ export function createAtmosphere(scene, renderer) {
       (zb * 0.45 + hb * 0.55) * 0.72
     );
     hemiLight.color.set(horizonHex).lerp(new THREE.Color(zenithHex), 0.35);
-    document.body.style.backgroundColor = horizonHex;
+    const stageEl = document.getElementById('presentation-stage');
+    if (stageEl) {
+      stageEl.style.backgroundColor = horizonHex;
+    } else {
+      document.body.style.backgroundColor = horizonHex;
+    }
   }
 
   return {

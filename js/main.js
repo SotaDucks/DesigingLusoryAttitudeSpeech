@@ -13,7 +13,13 @@ import { createTuningPanel } from './tuning-panel.js';
 import { damp, fbm2D, getTerrainHeight } from './utils.js';
 
 // =========================================================
-// Per-Act Registry (extensible to Act 5, Act 6, ... with full parameter isolation)
+// Per-Act Registry (extensible to Act 7..N with full parameter isolation)
+// IMPORTANT RULE (see AGENTS.md):
+//   - Every act must have a declarative resting state with no animation-history dependency.
+//   - Every 3D act controller invoked in `applyActControllers(actDef, { instant })` MUST
+//     support both smooth presentation transitions (`instant: false`) and immediate
+//     state snapping (`instant: true`) for quick act jumping in T/S drawers.
+//
 //   Act 1: Cover (Game Boy mini-game + Cover Title)
 //   Act 2: Self-Introduction (Game Boy displays cutout speaker portrait)
 //   Act 3: Book Delivery (two grasshoppers run out & prop closed book on ground)
@@ -21,16 +27,19 @@ import { damp, fbm2D, getTerrainHeight } from './utils.js';
 //   Act 5: PULLSH Door (cover closes into wooden door; carriers scratch heads in confusion)
 //   Act 6: Open Door Laugh (left grasshopper opens wooden door & hides; right laughs with >_< emoji)
 // =========================================================
+const PRESENTATION_ASPECT = 16 / 9;
+
 const ACTS = [
-  { id: '1', label: '第 1 幕', bookMode: 'hidden', lcdMode: 'game', defaultSceneOverrides: {} },
-  { id: '2', label: '第 2 幕', bookMode: 'hidden', lcdMode: 'intro', inheritFromActId: '1', defaultSceneOverrides: { scrimOpacity: 0 } },
-  { id: '3', label: '第 3 幕', bookMode: 'closed', lcdMode: 'game', inheritFromActId: '1', defaultSceneOverrides: { scrimOpacity: 0 } },
-  { id: '4', label: '第 4 幕', bookMode: 'open', lcdMode: 'game', inheritFromActId: '3', defaultSceneOverrides: {} },
-  { id: '5', label: '第 5 幕', bookMode: 'door', lcdMode: 'game', inheritFromActId: '4', defaultSceneOverrides: { cameraYawOffset: 0.30, cameraOffsetZ: 4.55 } },
-  { id: '6', label: '第 6 幕', bookMode: 'doorOpen', lcdMode: 'game', inheritFromActId: '5', defaultSceneOverrides: { cameraYawOffset: 0.35, cameraOffsetZ: 4.75 } },
+  { id: '1', label: '第 1 幕', title: '封面', bookMode: 'hidden', lcdMode: 'game', defaultSceneOverrides: {} },
+  { id: '2', label: '第 2 幕', title: '自我介绍', bookMode: 'hidden', lcdMode: 'intro', inheritFromActId: '1', defaultSceneOverrides: { scrimOpacity: 0 } },
+  { id: '3', label: '第 3 幕', title: '搬书入场', bookMode: 'closed', lcdMode: 'game', inheritFromActId: '1', defaultSceneOverrides: { scrimOpacity: 0 } },
+  { id: '4', label: '第 4 幕', title: '展开书页', bookMode: 'open', lcdMode: 'game', inheritFromActId: '3', defaultSceneOverrides: {} },
+  { id: '5', label: '第 5 幕', title: 'PULLSH 木门', bookMode: 'door', lcdMode: 'game', inheritFromActId: '4', defaultSceneOverrides: { cameraYawOffset: 0.30, cameraOffsetZ: 4.55 } },
+  { id: '6', label: '第 6 幕', title: '开门大笑', bookMode: 'doorOpen', lcdMode: 'game', inheritFromActId: '5', defaultSceneOverrides: { cameraYawOffset: 0.35, cameraOffsetZ: 4.75 } },
 ];
 
 const presentation = await openPresentationStore();
+const stageEl = document.getElementById('presentation-stage');
 const coverOverlay = document.getElementById('cover-overlay');
 const scrimEl = document.querySelector('.editorial-scrim');
 
@@ -38,8 +47,14 @@ let currentActIndex = 0;
 let currentActId = ACTS[0].id;
 let gameboyRef = null;
 let bookAct = null;
+let snapCameraToTarget = null;
 let textSwapTimer = null;
 let pendingBookOpenReveal = null;
+
+function applyActControllers(actDef, { instant = false } = {}) {
+  gameboyRef?.setScreenMode(actDef.lcdMode, { instant });
+  bookAct?.setMode(actDef.bookMode, { instant });
+}
 
 function getActBaseScene(actDef, fallbackScene) {
   if (actDef.inheritFromActId) {
@@ -75,8 +90,17 @@ const editableText = createEditableTextLayer(coverOverlay, {
   initialLayout: act1Data.textLayout,
   onSave: (layout, actId) => presentation.saveAct(actId, 'textLayout', layout),
 });
-const textPanel = createTextPanel(editableText);
-textPanel.setActLabel(ACTS[0].label);
+
+function jumpToAct(actId) {
+  const idx = ACTS.findIndex(a => a.id === String(actId));
+  if (idx !== -1) setActIndex(idx, { instant: true });
+}
+
+const textPanel = createTextPanel(editableText, {
+  acts: ACTS,
+  initialActId: ACTS[0].id,
+  onSelectAct: jumpToAct,
+});
 
 const roamKeys = new Set();
 const ROAM_KEY_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyZ', 'KeyX', 'KeyC', 'KeyV']);
@@ -84,11 +108,13 @@ let roamShift = false;
 
 let applySceneParams;
 const tuningPanel = createTuningPanel({
-  initialActId: '1',
+  acts: ACTS,
+  initialActId: ACTS[0].id,
   initialActLabel: ACTS[0].label,
   initialParams: act1Data.scene,
   onApply: params => applySceneParams?.(params),
   onSave: (params, actId) => presentation.saveAct(actId, 'scene', params),
+  onSelectAct: jumpToAct,
   onRoamChange: active => {
     if (!active) {
       roamKeys.clear();
@@ -112,9 +138,9 @@ for (let i = 1; i < ACTS.length; i++) {
 
 document.body.dataset.act = currentActId;
 
-function setActIndex(nextIndex) {
+function setActIndex(nextIndex, { instant = false } = {}) {
   const clamped = Math.max(0, Math.min(ACTS.length - 1, nextIndex));
-  if (clamped === currentActIndex) return;
+  if (clamped === currentActIndex && !instant) return;
   if (tuningPanel.isRoaming()) {
     tuningPanel.setRoaming(false);
   }
@@ -135,16 +161,33 @@ function setActIndex(nextIndex) {
     label: actDef.label,
     defaults: nextData.sceneDefaults,
   });
-  textPanel.setActLabel(actDef.label);
+  textPanel.setActiveAct(actDef.id, actDef.label);
+
+  // Snap camera immediately on quick-jump; otherwise let the animation loop damp smoothly
+  if (instant) {
+    snapCameraToTarget?.();
+  }
 
   // Trigger act-specific 3D choreography & Game Boy LCD screen mode
-  gameboyRef?.setScreenMode(actDef.lcdMode);
-  bookAct?.setMode(actDef.bookMode);
+  applyActControllers(actDef, { instant });
 
-  // Smoothly transition the text layer to the target act's isolated textLayout
+  // Transition the text layer to the target act's isolated textLayout
   clearTimeout(textSwapTimer);
+  textSwapTimer = null;
   pendingBookOpenReveal = null;
   editableText.deselectAll();
+
+  if (instant) {
+    coverOverlay.style.transition = 'none';
+    coverOverlay.classList.remove('is-act-switching');
+    editableText.setActLayout(actDef.id, nextData.textLayout, {
+      fallbackToDefaults: actDef.id === '1',
+    });
+    void coverOverlay.offsetWidth;
+    coverOverlay.style.transition = '';
+    return;
+  }
+
   const waitForBookOpen = actDef.bookMode === 'open';
 
   const revealTargetText = () => {
@@ -183,10 +226,11 @@ function setActIndex(nextIndex) {
 window.lusoryPresentation = {
   acts: ACTS,
   getActId: () => currentActId,
-  goToAct(actId) {
+  goToAct(actId, options = {}) {
     const idx = ACTS.findIndex(a => a.id === String(actId));
-    if (idx !== -1) setActIndex(idx);
+    if (idx !== -1) setActIndex(idx, options);
   },
+  jumpToAct,
 };
 
 window.addEventListener('keydown', event => {
@@ -279,13 +323,34 @@ function enableHeroShadowLayer(root) {
 async function init() {
   const container = document.getElementById('scene-container');
 
+  function getStageRect() {
+    return (stageEl ?? container).getBoundingClientRect();
+  }
+
+  function clientToStageNDC(clientX, clientY) {
+    const rect = getStageRect();
+    const w = Math.max(rect.width, 1);
+    const h = Math.max(rect.height, 1);
+    const nx = ((clientX - rect.left) / w) * 2 - 1;
+    const ny = -(((clientY - rect.top) / h) * 2 - 1);
+    return {
+      x: THREE.MathUtils.clamp(nx, -1, 1),
+      y: THREE.MathUtils.clamp(ny, -1, 1),
+      inside: nx >= -1 && nx <= 1 && ny >= -1 && ny <= 1,
+    };
+  }
+
+  const initialRect = getStageRect();
+  const initW = Math.max(1, Math.round(initialRect.width || window.innerWidth));
+  const initH = Math.max(1, Math.round(initialRect.height || initW / PRESENTATION_ASPECT));
+
   // 1. Renderer — crisp AA, cinematic ACES tone mapping for PBR heroes, soft PCF shadows
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     powerPreference: 'high-performance',
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(initW, initH, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.06;
@@ -293,11 +358,11 @@ async function init() {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   container.appendChild(renderer.domElement);
 
-  // 2. Scene & Macro-Lens Perspective Camera (35° FOV, extended far plane for distant mountains & sky)
+  // 2. Scene & Macro-Lens Perspective Camera (strict 16:9 aspect locked to presentation stage)
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(
     35,
-    window.innerWidth / window.innerHeight,
+    PRESENTATION_ASPECT,
     0.1,
     900
   );
@@ -315,7 +380,7 @@ async function init() {
   // 6. Classic DMG-01 Game Boy planted vertically & reclined in the right-center meadow
   const gameboy = createGameBoy();
   gameboyRef = gameboy;
-  gameboy.setScreenMode(ACTS[currentActIndex].lcdMode);
+  gameboy.setScreenMode(ACTS[currentActIndex].lcdMode, { instant: true });
   enableHeroShadowLayer(gameboy.group);
   scene.add(gameboy.group);
 
@@ -326,7 +391,7 @@ async function init() {
     enableHeroShadowLayer(grasshopper.group);
     scene.add(grasshopper.group);
 
-    // 7b. Act 3 & 4: Two carrier grasshoppers + openable hardcover "The Grasshopper: Games, Life and Utopia"
+    // 7b. Act 3-6: Two carrier grasshoppers + openable hardcover / PULLSH door
     bookAct = await createBookAct(
       grasshopper.assets,
       grasshopper.worldScale,
@@ -334,7 +399,7 @@ async function init() {
     );
     enableHeroShadowLayer(bookAct.group);
     scene.add(bookAct.group);
-    bookAct.setMode(ACTS[currentActIndex].bookMode);
+    bookAct.setMode(ACTS[currentActIndex].bookMode, { instant: true });
   } catch (err) {
     console.error('Failed to load grasshopper.fbx or Act 2 book:', err);
   }
@@ -392,7 +457,19 @@ async function init() {
   camera.position.copy(currentCamPos);
   camera.lookAt(currentLookAt);
 
-  // Normalized mouse coordinates [-1..1] for parallax and meadow cursor parting
+  snapCameraToTarget = () => {
+    currentCamPos.set(
+      coverCameraPosition.x + cameraOffset.x,
+      coverCameraPosition.y + cameraOffset.y,
+      coverCameraPosition.z + cameraOffset.z
+    );
+    computeLookTargetFromOffsets(currentCamPos, cameraYawOffset, cameraPitchOffset, currentLookAt);
+    camera.position.copy(currentCamPos);
+    camera.lookAt(currentLookAt);
+    camera.updateMatrixWorld();
+  };
+
+  // Normalized mouse coordinates [-1..1] relative to the 16:9 stage for parallax and meadow cursor parting
   const pointer = {
     targetX: 0,
     targetY: 0,
@@ -403,9 +480,10 @@ async function init() {
   };
 
   window.addEventListener('pointermove', (e) => {
-    pointer.targetX = (e.clientX / window.innerWidth) * 2 - 1;
-    pointer.targetY = -((e.clientY / window.innerHeight) * 2 - 1);
-    pointer.active = true;
+    const ndc = clientToStageNDC(e.clientX, e.clientY);
+    pointer.targetX = ndc.x;
+    pointer.targetY = ndc.y;
+    pointer.active = ndc.inside;
   });
 
   window.addEventListener('pointerleave', () => {
@@ -422,8 +500,8 @@ async function init() {
   const pushPos = new THREE.Vector3(0, -999, 0);
 
   renderer.domElement.addEventListener('pointerdown', (e) => {
-    clickNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
-    clickNDC.y = -((e.clientY / window.innerHeight) * 2 - 1);
+    const ndc = clientToStageNDC(e.clientX, e.clientY);
+    clickNDC.set(ndc.x, ndc.y);
     raycaster.setFromCamera(clickNDC, camera);
     if (bookAct?.isActive()) {
       const bookHits = raycaster.intersectObject(bookAct.group, true);
@@ -440,9 +518,8 @@ async function init() {
   });
 
   function applyCameraFov() {
-    const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
-    camera.aspect = aspect;
-    camera.fov = aspect < 1.15 ? Math.min(62, baseCameraFov + 9) : baseCameraFov;
+    camera.aspect = PRESENTATION_ASPECT;
+    camera.fov = baseCameraFov;
     camera.updateProjectionMatrix();
   }
 
@@ -492,17 +569,21 @@ async function init() {
   };
   applySceneParams(tuningPanel.get());
 
-  // Responsive Resize
+  // Responsive Resize locked strictly to the 16:9 presentation stage
   function handleResize() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const rect = getStageRect();
+    const w = Math.max(1, Math.round(rect.width));
+    const h = Math.max(1, Math.round(rect.height));
     applyCameraFov();
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(w, h);
+    renderer.setSize(w, h, false);
     atmosphere.onResize();
     post.resize();
   }
   window.addEventListener('resize', handleResize);
+  if (stageEl && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(handleResize).observe(stageEl);
+  }
   handleResize();
 
   // Lightweight raymarch onto analytical terrain for smooth cursor grass parting

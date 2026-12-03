@@ -1770,6 +1770,72 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   const tmpHeadWorld = new THREE.Vector3();
   const tmpOutDir = new THREE.Vector3();
   const tmpArcTarget = new THREE.Vector3();
+  let lastElapsed = 0;
+
+  /**
+   * Immediately snaps the 3D book/door & carrier grasshoppers to the declarative
+   * resting state of a target mode without running intermediate transition chains.
+   */
+  function snapToMode(mode) {
+    state.buckleL = 0;
+    state.buckleR = 0;
+    state.nextBuckleIn = 1.6;
+    state.pokeJolt = 0;
+    state.glanceFired = true;
+    sweatL.update(0, false, tmpHeadWorld, tmpOutDir);
+    sweatR.update(0, false, tmpHeadWorld, tmpOutDir);
+    for (const tp of turnPages) tp.visible = false;
+
+    if (mode === 'hidden' || !mode) {
+      state.targetAct = 1;
+      state.mode = 'hidden';
+      state.t = 0;
+      state.holdTime = 0;
+      state.openPhase = 'closed';
+      state.openElapsed = 0;
+      state.openAngle = 0;
+      frontCoverHinge.rotation.y = 0;
+      gutterBridge.visible = false;
+      bookParts.setDoorVisualState({ prepared: false, closed: false });
+      bubbleL.visible = false;
+      bubbleR.visible = false;
+      root.visible = false;
+      state.grassPushL.set(0, -999, 0, 0);
+      state.grassPushR.set(0, -999, 0, 0);
+      return;
+    }
+
+    root.visible = true;
+    state.mode = 'holding';
+    state.t = 3.0;
+    state.holdTime = 1.0;
+    state.openElapsed = 0;
+
+    if (mode === 'doorOpen') {
+      state.targetAct = 5;
+      state.openPhase = 'doorOpen';
+      state.openAngle = BOOK_OPEN_ANGLE;
+      bookParts.setDoorVisualState({ prepared: true, closed: false });
+    } else if (mode === 'door') {
+      state.targetAct = 4;
+      state.openPhase = 'door';
+      state.openAngle = 0;
+      bookParts.setDoorVisualState({ prepared: true, closed: true });
+    } else if (mode === 'open') {
+      state.targetAct = 3;
+      state.openPhase = 'open';
+      state.openAngle = BOOK_OPEN_ANGLE;
+      bookParts.setDoorVisualState({ prepared: false, closed: false });
+    } else {
+      state.targetAct = 2;
+      state.openPhase = 'closed';
+      state.openAngle = 0;
+      bookParts.setDoorVisualState({ prepared: false, closed: false });
+    }
+
+    // Synchronously evaluate one zero-dt tick so transforms, poses & bubbles are valid immediately
+    update(0, lastElapsed);
+  }
 
   function setTargetAct(actNum) {
     const next = actNum >= 5 ? 5 : actNum === 4 ? 4 : actNum === 3 ? 3 : actNum === 2 ? 2 : 1;
@@ -1928,7 +1994,11 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     }
   }
 
-  function setMode(mode) {
+  function setMode(mode, { instant = false } = {}) {
+    if (instant) {
+      snapToMode(mode);
+      return;
+    }
     if (mode === 'doorOpen') setTargetAct(5);
     else if (mode === 'door') setTargetAct(4);
     else if (mode === 'open') setTargetAct(3);
@@ -2310,6 +2380,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   }
 
   function update(dt, elapsed) {
+    lastElapsed = elapsed;
     if (state.mode === 'hidden') {
       bubbleL.visible = false;
       bubbleR.visible = false;

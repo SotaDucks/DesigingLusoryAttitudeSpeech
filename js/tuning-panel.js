@@ -304,11 +304,13 @@ function loadSavedParams(projectParams) {
  */
 export function createTuningPanel({
   initialParams,
+  acts = [],
   initialActId = '1',
   initialActLabel = '第 1 幕',
   onApply,
   onSave,
   onRoamChange,
+  onSelectAct,
 }) {
   let currentActId = String(initialActId);
   let currentActLabel = initialActLabel;
@@ -346,6 +348,47 @@ export function createTuningPanel({
   `;
   const actBadge = header.querySelector('[data-act-badge]');
   panel.appendChild(header);
+
+  // === Quick Act Jump Bar ===
+  const actButtons = new Map();
+  if (acts.length > 0) {
+    const actSwitcher = document.createElement('div');
+    actSwitcher.className = 'act-switcher';
+    actSwitcher.innerHTML = `
+      <div class="act-switcher-head">
+        <span>幕次快速跳转</span>
+        <span>共 ${acts.length} 幕 · 点击直达</span>
+      </div>
+      <div class="act-switcher-grid" role="group" aria-label="切换演讲幕次"></div>
+    `;
+    const actGrid = actSwitcher.querySelector('.act-switcher-grid');
+    for (const act of acts) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'act-switch-btn';
+      btn.dataset.actId = String(act.id);
+      btn.textContent = act.label;
+      btn.title = act.title ? `${act.label} · ${act.title}（点击直接跳转）` : `${act.label}（点击直接跳转）`;
+      btn.addEventListener('click', () => {
+        onSelectAct?.(act.id);
+        btn.blur();
+      });
+      actGrid.appendChild(btn);
+      actButtons.set(String(act.id), btn);
+    }
+    panel.appendChild(actSwitcher);
+  }
+
+  function syncActButtons(activeId) {
+    const targetId = String(activeId);
+    for (const [id, btn] of actButtons) {
+      const active = id === targetId;
+      btn.classList.toggle('is-active', active);
+      if (active) btn.setAttribute('aria-current', 'step');
+      else btn.removeAttribute('aria-current');
+    }
+  }
+  syncActButtons(currentActId);
 
   // === Preset Pills Bar ===
   const presetBar = document.createElement('div');
@@ -603,6 +646,7 @@ export function createTuningPanel({
     const next = normalizeParams(params, actDefaults);
     Object.assign(state, next);
     if (actBadge && label) actBadge.textContent = label;
+    syncActButtons(currentActId);
     clearActivePreset();
     syncInputs();
     onApply(state);
