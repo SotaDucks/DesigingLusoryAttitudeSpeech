@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createAtmosphere } from './atmosphere.js';
 import { createBookAct } from './book-act.js';
+import { createBroccoliAct } from './broccoli-act.js';
 import { createEditableTextLayer, isTypingTarget } from './editable-text.js';
 import { createEnvironment } from './environment.js';
 import { createGameBoy } from './gameboy.js';
@@ -26,16 +27,18 @@ import { damp, fbm2D, getTerrainHeight } from './utils.js';
 //   Act 4: Open Book Spread (left grasshopper opens book & props from behind)
 //   Act 5: PULLSH Door (cover closes into wooden door; carriers scratch heads in confusion)
 //   Act 6: Open Door Laugh (left grasshopper opens wooden door & hides; right laughs with >_< emoji)
+//   Act 7: Chocolate Broccoli Smash (cool broccoli curves in off-camera base-first, knocks book flat & stands playing Swag)
 // =========================================================
 const PRESENTATION_ASPECT = 16 / 9;
 
 const ACTS = [
-  { id: '1', label: '第 1 幕', title: '封面', bookMode: 'hidden', lcdMode: 'game', defaultSceneOverrides: {} },
-  { id: '2', label: '第 2 幕', title: '自我介绍', bookMode: 'hidden', lcdMode: 'intro', inheritFromActId: '1', defaultSceneOverrides: { scrimOpacity: 0 } },
-  { id: '3', label: '第 3 幕', title: '搬书入场', bookMode: 'closed', lcdMode: 'game', inheritFromActId: '1', defaultSceneOverrides: { scrimOpacity: 0 } },
-  { id: '4', label: '第 4 幕', title: '展开书页', bookMode: 'open', lcdMode: 'game', inheritFromActId: '3', defaultSceneOverrides: {} },
-  { id: '5', label: '第 5 幕', title: 'PULLSH 木门', bookMode: 'door', lcdMode: 'game', inheritFromActId: '4', defaultSceneOverrides: { cameraYawOffset: 0.30, cameraOffsetZ: 4.55 } },
-  { id: '6', label: '第 6 幕', title: '开门大笑', bookMode: 'doorOpen', lcdMode: 'game', inheritFromActId: '5', defaultSceneOverrides: { cameraYawOffset: 0.35, cameraOffsetZ: 4.75 } },
+  { id: '1', label: '第 1 幕', title: '封面', bookMode: 'hidden', broccoliMode: 'hidden', lcdMode: 'game', defaultSceneOverrides: {} },
+  { id: '2', label: '第 2 幕', title: '自我介绍', bookMode: 'hidden', broccoliMode: 'hidden', lcdMode: 'intro', inheritFromActId: '1', defaultSceneOverrides: { scrimOpacity: 0 } },
+  { id: '3', label: '第 3 幕', title: '搬书入场', bookMode: 'closed', broccoliMode: 'hidden', lcdMode: 'game', inheritFromActId: '1', defaultSceneOverrides: { scrimOpacity: 0 } },
+  { id: '4', label: '第 4 幕', title: '展开书页', bookMode: 'open', broccoliMode: 'hidden', lcdMode: 'game', inheritFromActId: '3', defaultSceneOverrides: {} },
+  { id: '5', label: '第 5 幕', title: 'PULLSH 木门', bookMode: 'door', broccoliMode: 'hidden', lcdMode: 'game', inheritFromActId: '4', defaultSceneOverrides: { cameraYawOffset: 0.30, cameraOffsetZ: 4.55 } },
+  { id: '6', label: '第 6 幕', title: '开门大笑', bookMode: 'doorOpen', broccoliMode: 'hidden', lcdMode: 'game', inheritFromActId: '5', defaultSceneOverrides: { cameraYawOffset: 0.35, cameraOffsetZ: 4.75 } },
+  { id: '7', label: '第 7 幕', title: '巧克力西兰花', bookMode: 'fallen', broccoliMode: 'active', lcdMode: 'game', inheritFromActId: '6', defaultSceneOverrides: { focusOffset: -2.2, focusFarPad: 1.6 } },
 ];
 
 const presentation = await openPresentationStore();
@@ -47,13 +50,20 @@ let currentActIndex = 0;
 let currentActId = ACTS[0].id;
 let gameboyRef = null;
 let bookAct = null;
+let broccoliAct = null;
+let impactShake = 0;
 let snapCameraToTarget = null;
 let textSwapTimer = null;
 let pendingBookOpenReveal = null;
+let pendingBroccoliLandReveal = null;
 
 function applyActControllers(actDef, { instant = false } = {}) {
+  if (instant) {
+    impactShake = 0;
+  }
   gameboyRef?.setScreenMode(actDef.lcdMode, { instant });
   bookAct?.setMode(actDef.bookMode, { instant });
+  broccoliAct?.setMode(actDef.broccoliMode, { instant });
 }
 
 function getActBaseScene(actDef, fallbackScene) {
@@ -175,6 +185,7 @@ function setActIndex(nextIndex, { instant = false } = {}) {
   clearTimeout(textSwapTimer);
   textSwapTimer = null;
   pendingBookOpenReveal = null;
+  pendingBroccoliLandReveal = null;
   editableText.deselectAll();
 
   if (instant) {
@@ -188,7 +199,8 @@ function setActIndex(nextIndex, { instant = false } = {}) {
     return;
   }
 
-  const waitForBookOpen = actDef.bookMode === 'open';
+  const waitForBookOpen = actDef.bookMode === 'open' || actDef.bookMode === 'doorOpen';
+  const waitForBroccoliLand = actDef.broccoliMode === 'active';
 
   const revealTargetText = () => {
     editableText.setActLayout(actDef.id, nextData.textLayout, {
@@ -205,6 +217,11 @@ function setActIndex(nextIndex, { instant = false } = {}) {
       // Clear previous act's text while waiting so nothing flashes before the book opens
       editableText.setActLayout(actDef.id, [], { fallbackToDefaults: false });
       pendingBookOpenReveal = revealTargetText;
+      return;
+    }
+    if (waitForBroccoliLand && broccoliAct && !broccoliAct.hasLanded()) {
+      editableText.setActLayout(actDef.id, [], { fallbackToDefaults: false });
+      pendingBroccoliLandReveal = revealTargetText;
       return;
     }
     revealTargetText();
@@ -391,7 +408,7 @@ async function init() {
     enableHeroShadowLayer(grasshopper.group);
     scene.add(grasshopper.group);
 
-    // 7b. Act 3-6: Two carrier grasshoppers + openable hardcover / PULLSH door
+    // 7b. Act 3-7: Two carrier grasshoppers + openable hardcover / PULLSH door / fallen stage
     bookAct = await createBookAct(
       grasshopper.assets,
       grasshopper.worldScale,
@@ -400,8 +417,16 @@ async function init() {
     enableHeroShadowLayer(bookAct.group);
     scene.add(bookAct.group);
     bookAct.setMode(ACTS[currentActIndex].bookMode, { instant: true });
+
+    // 7c. Act 7: Chocolate-jacketed Cool Broccoli smashing in off-camera onto the open book
+    broccoliAct = await createBroccoliAct(bookAct, camera, () => {
+      impactShake = 1.0;
+    });
+    enableHeroShadowLayer(broccoliAct.group);
+    scene.add(broccoliAct.group);
+    broccoliAct.setMode(ACTS[currentActIndex].broccoliMode, { instant: true });
   } catch (err) {
-    console.error('Failed to load grasshopper.fbx or Act 2 book:', err);
+    console.error('Failed to load grasshopper.fbx, Act 3-6 book, or Act 7 broccoli:', err);
   }
 
   // 8. Cinema-grade 3D Tilt-Shift Miniature Photography Post-Processor (SSAO + Linear Optical Bokeh DOF)
@@ -503,6 +528,13 @@ async function init() {
     const ndc = clientToStageNDC(e.clientX, e.clientY);
     clickNDC.set(ndc.x, ndc.y);
     raycaster.setFromCamera(clickNDC, camera);
+    if (broccoliAct?.isActive()) {
+      const brocHits = raycaster.intersectObject(broccoliAct.group, true);
+      if (brocHits.length > 0) {
+        broccoliAct.triggerPokeBounce();
+        return;
+      }
+    }
     if (bookAct?.isActive()) {
       const bookHits = raycaster.intersectObject(bookAct.group, true);
       if (bookHits.length > 0) {
@@ -716,10 +748,21 @@ async function init() {
     currentLookAt.y = damp(currentLookAt.y, desiredTarget.y, tgtLambda, dt);
     currentLookAt.z = damp(currentLookAt.z, desiredTarget.z, tgtLambda, dt);
 
-    camera.position.copy(currentCamPos);
+    // Subtle cinematic camera impact impulse when the broccoli slams onto the open book
+    impactShake = Math.max(0, impactShake - dt * 3.1);
+    const shakeEnv = isRoamingNow ? 0 : impactShake * impactShake;
+    const shakeX = shakeEnv * Math.sin(elapsed * 58.0) * 0.055;
+    const shakeY = shakeEnv * Math.cos(elapsed * 67.0) * 0.068;
+    const shakeRoll = shakeEnv * Math.sin(elapsed * 51.0) * 0.016;
+
+    camera.position.set(
+      currentCamPos.x + shakeX,
+      currentCamPos.y + shakeY,
+      currentCamPos.z
+    );
     camera.lookAt(currentLookAt);
-    if (noiseRoll !== 0) {
-      camera.rotateZ(noiseRoll);
+    if (noiseRoll !== 0 || shakeRoll !== 0) {
+      camera.rotateZ(noiseRoll + shakeRoll);
     }
     camera.updateMatrixWorld();
 
@@ -735,6 +778,14 @@ async function init() {
       if (pendingBookOpenReveal && bookAct.isOpen()) {
         const reveal = pendingBookOpenReveal;
         pendingBookOpenReveal = null;
+        reveal();
+      }
+    }
+    if (broccoliAct) {
+      broccoliAct.update(dt, elapsed);
+      if (pendingBroccoliLandReveal && broccoliAct.hasLanded()) {
+        const reveal = pendingBroccoliLandReveal;
+        pendingBroccoliLandReveal = null;
         reveal();
       }
     }

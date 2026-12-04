@@ -867,6 +867,127 @@ function createLaughEmojiBubbleTexture(tailSide = 'left') {
 }
 
 /**
+ * Draws the queasy green-vomiting emoji inside the sage-green speech bubble
+ * for the shocked Act 7 right grasshopper.
+ */
+function createVomitEmojiBubbleTexture(tailSide = 'left') {
+  const W = 512;
+  const H = 448;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  drawComicBubbleBase(ctx, W, H, tailSide);
+
+  ctx.save();
+  ctx.translate(256, 178);
+  const r = 88;
+
+  // Golden-amber emoji face circle
+  const faceGrad = ctx.createRadialGradient(-r * 0.25, -r * 0.28, r * 0.12, 0, 0, r);
+  faceGrad.addColorStop(0.0, '#ffd447');
+  faceGrad.addColorStop(0.7, '#f8ae1c');
+  faceGrad.addColorStop(1.0, '#ea8c0f');
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fillStyle = faceGrad;
+  ctx.fill();
+
+  // Furrowed worried eyebrows
+  ctx.strokeStyle = '#3f2814';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-48, -42);
+  ctx.quadraticCurveTo(-32, -44, -22, -56);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(48, -42);
+  ctx.quadraticCurveTo(32, -44, 22, -56);
+  ctx.stroke();
+
+  // Tightly squinted "> <" eyes
+  ctx.lineWidth = 14;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-46, -28);
+  ctx.lineTo(-16, -13);
+  ctx.lineTo(-46, 2);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(46, -28);
+  ctx.lineTo(16, -13);
+  ctx.lineTo(46, 2);
+  ctx.stroke();
+
+  // Wide arched mouth opening with upper white rim
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(-54, 68);
+  ctx.bezierCurveTo(-56, 12, 56, 12, 54, 68);
+  ctx.quadraticCurveTo(0, 74, -54, 68);
+  ctx.closePath();
+  ctx.fillStyle = '#3f2814';
+  ctx.fill();
+  ctx.clip();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.ellipse(0, 22, 50, 20, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Pouring bright green vomit stream + bottom puddle + droplets
+  const vomitGrad = ctx.createLinearGradient(0, 30, 0, 108);
+  vomitGrad.addColorStop(0.0, '#53a645');
+  vomitGrad.addColorStop(0.65, '#68b94d');
+  vomitGrad.addColorStop(1.0, '#78c953');
+  ctx.fillStyle = vomitGrad;
+  ctx.beginPath();
+  ctx.moveTo(-38, 34);
+  ctx.quadraticCurveTo(0, 27, 38, 34);
+  ctx.lineTo(38, 84);
+  ctx.bezierCurveTo(66, 86, 68, 94, 48, 97);
+  ctx.bezierCurveTo(70, 102, 66, 110, 0, 110);
+  ctx.bezierCurveTo(-66, 110, -70, 102, -48, 97);
+  ctx.bezierCurveTo(-68, 94, -66, 86, -38, 84);
+  ctx.closePath();
+  ctx.fill();
+
+  // Darker green chunks/bubbles inside the stream
+  ctx.fillStyle = '#3b8233';
+  const blobs = [
+    [-22, 62, 4.5, 7],
+    [-4, 52, 5.2, 8.5],
+    [18, 72, 7.5, 11.5],
+    [-8, 82, 5.8, 9.5],
+  ];
+  for (const [bx, by, brx, bry] of blobs) {
+    ctx.beginPath();
+    ctx.ellipse(bx, by, brx, bry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Two small side splash droplets
+  ctx.beginPath();
+  ctx.ellipse(-66, 84, 6, 3.6, 0.25, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(66, 86, 5.5, 3.3, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
  * Constructs the articulated 3D physical hardcover edition of Bernard Suits'
  * "The Grasshopper: Games, Life and Utopia" with a real front-cover spine hinge,
  * left/right inner spreads, and 2 subtle fluttering turning pages for Act 3!
@@ -1625,15 +1746,17 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   const sweatL = createSweatBeadPool(root, 2, 0.4);
   const sweatR = createSweatBeadPool(root, 2, 1.35);
 
-  // Act 5 & Act 6 floating comic speech bubbles above the grasshoppers:
+  // Act 5, Act 6 & Act 7 floating comic speech bubbles above the grasshoppers:
   // Act 5: Left shows "?", Right shows 3-frame tangled scribble
   // Act 6: Right switches to jittering ">_<" tongue-out laughing emoji
+  // Act 7: Right switches to jittering green-vomiting emoji
   const bubbleMatL = new THREE.SpriteMaterial({
     map: createQuestionBubbleTexture('right'),
     alphaTest: 0.45,
   });
   const tangleFramesR = createTangleBubbleFrames('left');
   const laughEmojiTexR = createLaughEmojiBubbleTexture('left');
+  const vomitEmojiTexR = createVomitEmojiBubbleTexture('left');
   let lastTangleFrameIdx = 0;
   const bubbleMatR = new THREE.SpriteMaterial({
     map: tangleFramesR[0],
@@ -1730,23 +1853,46 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   const doorHideLookL = bookLocalToWorldXZ(-1.68, -0.22);
   const doorHideYawL = Math.atan2(doorHideLookL.x - doorHidePosL.x, doorHideLookL.z - doorHidePosL.z);
 
-  // The book itself rests ON THE GROUND (slightly nestled into the meadow turf, leaning back onto their hands!)
+  // Act 7 anchors: Open book knocked flat backward & fully splayed onto the meadow terrain;
+  // CarrierR stays completely put at its Act 6 spot while CarrierL escapes around the falling cover
+  // to the corresponding foreground-left spot (closer to the camera)!
+  const BOOK_FALLEN_OPEN_ANGLE = -3.285; // ~-188.2° so left board drapes completely flat & naturally onto the grass!
+  const totalPageDConst = BOOK_D - BOARD_T * 2 + 0.004;
+  const rightPageSurfaceZ = -(BOOK_D * 0.5 - BOARD_T) + totalPageDConst * 0.76;
+
   const bookGroundY = getTerrainHeight(BOOK_TARGET_X, BOOK_TARGET_Z);
   const bookGroundedY = bookGroundY - 0.03;
 
+  // Sample exact terrain height behind the book so the fallen back board lies flush on the grass slope!
+  const fallenBackEdgeXZ = bookLocalToWorldXZ(0, -BOOK_H);
+  const fallenBackGroundY = getTerrainHeight(fallenBackEdgeXZ.x, fallenBackEdgeXZ.z);
+  const fallenSlopeAngle = Math.atan2(fallenBackGroundY - bookGroundY, BOOK_H);
+  const fallenBookPitch = -Math.PI * 0.5 + fallenSlopeAngle;
+  const fallenBookY = bookGroundY + BOOK_D * 0.5 + 0.018;
+
+  const fallenEscapeMidL = bookLocalToWorldXZ(-2.78, 0.50);
+  const fallenPosL = bookLocalToWorldXZ(-1.95, 1.18);
+  const fallenPosR = bookLocalToWorldXZ(1.50, 0.25);
+  const fallenWatchTarget = bookLocalToWorldXZ(-0.32, -1.24);
+  const fallenYawL = Math.atan2(fallenWatchTarget.x - fallenPosL.x, fallenWatchTarget.z - fallenPosL.z);
+  const fallenYawR = Math.atan2(fallenWatchTarget.x - fallenPosR.x, fallenWatchTarget.z - fallenPosR.z);
+
   // Animation state machine
   // modes: 'hidden' | 'entering' | 'holding' | 'exiting'
-  // openPhase: 'closed' | 'opening' | 'open' | 'closing' | 'doorClosing' | 'door' | 'doorOpening' | 'doorOpen'
+  // openPhase: 'closed' | 'opening' | 'open' | 'closing' | 'doorClosing' | 'door' | 'doorOpening' | 'doorOpen' | 'waitingImpact' | 'knockingDown' | 'fallen' | 'risingFromFallen'
   const state = {
     mode: 'hidden',
     targetAct: 1,
     t: 0,
     holdTime: 0,
     glanceFired: false,
-    // Act 3/4/5/6 sub-state (drives frontCoverHinge, turnPages, door morph, and carriers)
+    // Act 3/4/5/6/7 sub-state (drives frontCoverHinge, turnPages, door morph, knockdown, and carriers)
     openPhase: 'closed',
     openElapsed: 0,
     openAngle: 0,
+    fallAmount: 0,
+    fallBounce: 0,
+    fallStartAmount: 0,
     // Fatigue buckle surges (independent alternating knee-buckles for comic weight!)
     buckleL: 0,
     buckleR: 0,
@@ -1762,7 +1908,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     curBookRoll: 0,
   };
 
-  // Scratch vectors to avoid per-frame allocations
+  // Scratch vectors & quaternions to avoid per-frame allocations
   const tmpPos = new THREE.Vector3();
   const tmpTan = new THREE.Vector3();
   const tmpPosL = new THREE.Vector3();
@@ -1770,6 +1916,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   const tmpHeadWorld = new THREE.Vector3();
   const tmpOutDir = new THREE.Vector3();
   const tmpArcTarget = new THREE.Vector3();
+  const pageNormalRotX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI * 0.5);
   let lastElapsed = 0;
 
   /**
@@ -1782,6 +1929,9 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     state.nextBuckleIn = 1.6;
     state.pokeJolt = 0;
     state.glanceFired = true;
+    state.fallAmount = 0;
+    state.fallBounce = 0;
+    state.fallStartAmount = 0;
     sweatL.update(0, false, tmpHeadWorld, tmpOutDir);
     sweatR.update(0, false, tmpHeadWorld, tmpOutDir);
     for (const tp of turnPages) tp.visible = false;
@@ -1810,8 +1960,17 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     state.t = 3.0;
     state.holdTime = 1.0;
     state.openElapsed = 0;
+    state.fallAmount = 0;
+    state.fallBounce = 0;
+    state.fallStartAmount = 0;
 
-    if (mode === 'doorOpen') {
+    if (mode === 'fallen') {
+      state.targetAct = 6;
+      state.openPhase = 'fallen';
+      state.openAngle = BOOK_FALLEN_OPEN_ANGLE;
+      state.fallAmount = 1;
+      bookParts.setDoorVisualState({ prepared: true, closed: false });
+    } else if (mode === 'doorOpen') {
       state.targetAct = 5;
       state.openPhase = 'doorOpen';
       state.openAngle = BOOK_OPEN_ANGLE;
@@ -1838,7 +1997,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   }
 
   function setTargetAct(actNum) {
-    const next = actNum >= 5 ? 5 : actNum === 4 ? 4 : actNum === 3 ? 3 : actNum === 2 ? 2 : 1;
+    const next = actNum >= 6 ? 6 : actNum === 5 ? 5 : actNum === 4 ? 4 : actNum === 3 ? 3 : actNum === 2 ? 2 : 1;
     state.targetAct = next;
 
     if (next === 1) {
@@ -1846,6 +2005,8 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       if (state.mode === 'hidden' || state.mode === 'exiting') return;
       state.mode = 'exiting';
       state.t = 0;
+      state.fallAmount = 0;
+      state.fallBounce = 0;
       if (state.openPhase === 'opening' || state.openPhase === 'open') {
         state.openPhase = 'closing';
         state.openElapsed = 0;
@@ -1853,7 +2014,11 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         state.openPhase === 'doorClosing' ||
         state.openPhase === 'door' ||
         state.openPhase === 'doorOpening' ||
-        state.openPhase === 'doorOpen'
+        state.openPhase === 'doorOpen' ||
+        state.openPhase === 'waitingImpact' ||
+        state.openPhase === 'knockingDown' ||
+        state.openPhase === 'fallen' ||
+        state.openPhase === 'risingFromFallen'
       ) {
         state.openPhase = 'closed';
         state.openAngle = 0;
@@ -1863,6 +2028,8 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
 
     if (next === 2) {
       bookParts.setDoorVisualState({ prepared: false, closed: false, shutterOpacity: 1 });
+      state.fallAmount = 0;
+      state.fallBounce = 0;
       if (state.mode === 'hidden' || state.mode === 'exiting') {
         root.visible = true;
         state.mode = 'entering';
@@ -1883,7 +2050,11 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         state.openPhase === 'doorClosing' ||
         state.openPhase === 'door' ||
         state.openPhase === 'doorOpening' ||
-        state.openPhase === 'doorOpen'
+        state.openPhase === 'doorOpen' ||
+        state.openPhase === 'waitingImpact' ||
+        state.openPhase === 'knockingDown' ||
+        state.openPhase === 'fallen' ||
+        state.openPhase === 'risingFromFallen'
       ) {
         state.openPhase = 'closed';
         state.openElapsed = 0;
@@ -1894,6 +2065,8 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
 
     if (next === 3) {
       bookParts.setDoorVisualState({ prepared: false, closed: false, shutterOpacity: 1 });
+      state.fallAmount = 0;
+      state.fallBounce = 0;
       if (state.mode === 'hidden' || state.mode === 'exiting') {
         root.visible = true;
         state.mode = 'entering';
@@ -1914,7 +2087,11 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           state.openPhase === 'door' ||
           state.openPhase === 'doorClosing' ||
           state.openPhase === 'doorOpen' ||
-          state.openPhase === 'doorOpening')
+          state.openPhase === 'doorOpening' ||
+          state.openPhase === 'waitingImpact' ||
+          state.openPhase === 'knockingDown' ||
+          state.openPhase === 'fallen' ||
+          state.openPhase === 'risingFromFallen')
       ) {
         state.openPhase = 'opening';
         state.openElapsed = 0;
@@ -1924,6 +2101,8 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
 
     if (next === 4) {
       // Act 5: close the open cover into the PULLSH door & scratch heads in confusion
+      state.fallAmount = 0;
+      state.fallBounce = 0;
       if (state.mode === 'hidden' || state.mode === 'exiting') {
         bookParts.setDoorVisualState({ prepared: false, closed: false, shutterOpacity: 1 });
         root.visible = true;
@@ -1943,7 +2122,14 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           bookParts.setDoorVisualState({ prepared: true, closed: false, shutterOpacity: 1 });
           state.openPhase = 'doorClosing';
           state.openElapsed = 0;
-        } else if (state.openPhase === 'doorOpen' || state.openPhase === 'doorOpening') {
+        } else if (
+          state.openPhase === 'doorOpen' ||
+          state.openPhase === 'doorOpening' ||
+          state.openPhase === 'waitingImpact' ||
+          state.openPhase === 'knockingDown' ||
+          state.openPhase === 'fallen' ||
+          state.openPhase === 'risingFromFallen'
+        ) {
           if (state.openAngle >= -0.05) {
             bookParts.setDoorVisualState({ prepared: true, closed: true });
             state.openPhase = 'door';
@@ -1962,36 +2148,91 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       return;
     }
 
-    // next === 5 (Act 6: CarrierL pulls wooden door open & hides behind it; CarrierR laughs with ">_<" emoji!)
-    if (state.mode === 'hidden' || state.mode === 'exiting') {
-      bookParts.setDoorVisualState({ prepared: false, closed: false, shutterOpacity: 1 });
-      root.visible = true;
-      state.mode = 'entering';
-      state.t = 0;
-      state.holdTime = 0;
-      state.glanceFired = false;
-      state.openPhase = 'closed';
+    if (next === 5) {
+      // Act 6: CarrierL pulls wooden door open & hides behind it; CarrierR laughs with ">_<" emoji!
+      if (state.mode === 'hidden' || state.mode === 'exiting') {
+        bookParts.setDoorVisualState({ prepared: false, closed: false, shutterOpacity: 1 });
+        root.visible = true;
+        state.mode = 'entering';
+        state.t = 0;
+        state.holdTime = 0;
+        state.glanceFired = false;
+        state.openPhase = 'closed';
+        state.openElapsed = 0;
+        state.openAngle = 0;
+        state.fallAmount = 0;
+        state.fallBounce = 0;
+        state.buckleL = 0;
+        state.buckleR = 0;
+        state.nextBuckleIn = 1.5;
+        state.pokeJolt = 0;
+      } else if (state.mode === 'holding') {
+        if (state.openPhase === 'fallen' || state.openPhase === 'knockingDown') {
+          bookParts.setDoorVisualState({ prepared: true, closed: false });
+          state.fallStartAmount = state.fallAmount;
+          state.openPhase = 'risingFromFallen';
+          state.openElapsed = 0;
+        } else if (state.openPhase === 'waitingImpact') {
+          bookParts.setDoorVisualState({ prepared: true, closed: false });
+          state.openPhase = 'doorOpen';
+          state.openElapsed = 0;
+          state.fallAmount = 0;
+          state.fallBounce = 0;
+        } else if (state.openPhase === 'door') {
+          bookParts.setDoorVisualState({ prepared: true, closed: false });
+          state.openPhase = 'doorOpening';
+          state.openElapsed = 0;
+        } else if (state.openPhase === 'open') {
+          bookParts.setDoorVisualState({ prepared: true, closed: false });
+          state.openPhase = 'doorClosing';
+          state.openElapsed = 0;
+        } else if (state.openPhase === 'closed' || state.openPhase === 'closing') {
+          bookParts.setDoorVisualState({ prepared: false, closed: false });
+          state.openPhase = 'opening';
+          state.openElapsed = 0;
+        }
+      }
+      return;
+    }
+
+    // next === 6 (Act 7: Book holds upright & open as in Act 6 until broccoli slams into the page and knocks it flat!)
+    const wasHiddenOrExiting = state.mode === 'hidden' || state.mode === 'exiting';
+    root.visible = true;
+    state.mode = 'holding';
+    state.t = Math.max(state.t, 3.0);
+    state.holdTime = Math.max(state.holdTime, 1.0);
+    bookParts.setDoorVisualState({ prepared: true, closed: false });
+    if (state.openPhase !== 'knockingDown' && state.openPhase !== 'fallen') {
+      state.openPhase = 'waitingImpact';
       state.openElapsed = 0;
-      state.openAngle = 0;
-      state.buckleL = 0;
-      state.buckleR = 0;
-      state.nextBuckleIn = 1.5;
-      state.pokeJolt = 0;
-    } else if (state.mode === 'holding') {
-      if (state.openPhase === 'door') {
-        bookParts.setDoorVisualState({ prepared: true, closed: false });
-        state.openPhase = 'doorOpening';
-        state.openElapsed = 0;
-      } else if (state.openPhase === 'open') {
-        bookParts.setDoorVisualState({ prepared: true, closed: false });
-        state.openPhase = 'doorClosing';
-        state.openElapsed = 0;
-      } else if (state.openPhase === 'closed' || state.openPhase === 'closing') {
-        bookParts.setDoorVisualState({ prepared: false, closed: false });
-        state.openPhase = 'opening';
-        state.openElapsed = 0;
+      state.openAngle = BOOK_OPEN_ANGLE;
+      state.fallAmount = 0;
+      state.fallBounce = 0;
+      if (wasHiddenOrExiting) {
+        update(0, lastElapsed);
       }
     }
+  }
+
+  function triggerImpactKnockdown() {
+    if (state.mode !== 'holding') return;
+    if (state.openPhase === 'waitingImpact' || state.openPhase === 'doorOpen' || state.openPhase === 'doorOpening' || state.openPhase === 'risingFromFallen') {
+      bookParts.setDoorVisualState({ prepared: true, closed: false });
+      state.openPhase = 'knockingDown';
+      state.openElapsed = 0;
+      state.fallAmount = 0;
+      state.fallBounce = 0;
+    }
+  }
+
+  function getPageAnchorWorld(lx, ly, outPos, outQuat = null) {
+    bookHolder.updateMatrixWorld(true);
+    outPos.set(lx, ly, rightPageSurfaceZ).applyMatrix4(bookHolder.matrixWorld);
+    if (outQuat) {
+      bookHolder.getWorldQuaternion(outQuat);
+      outQuat.multiply(pageNormalRotX);
+    }
+    return outPos;
   }
 
   function setMode(mode, { instant = false } = {}) {
@@ -1999,7 +2240,8 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       snapToMode(mode);
       return;
     }
-    if (mode === 'doorOpen') setTargetAct(5);
+    if (mode === 'fallen') setTargetAct(6);
+    else if (mode === 'doorOpen') setTargetAct(5);
     else if (mode === 'door') setTargetAct(4);
     else if (mode === 'open') setTargetAct(3);
     else if (mode === 'closed') setTargetAct(2);
@@ -2020,7 +2262,11 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       state.openPhase === 'doorClosing' ||
       state.openPhase === 'door' ||
       state.openPhase === 'doorOpening' ||
-      state.openPhase === 'doorOpen'
+      state.openPhase === 'doorOpen' ||
+      state.openPhase === 'waitingImpact' ||
+      state.openPhase === 'knockingDown' ||
+      state.openPhase === 'fallen' ||
+      state.openPhase === 'risingFromFallen'
     ) {
       return;
     }
@@ -2748,8 +2994,10 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           hideWeightL = 1;
           amusedWeightR = 1;
         }
-      } else if (state.openPhase === 'doorOpen') {
+      } else if (state.openPhase === 'doorOpen' || state.openPhase === 'waitingImpact') {
         state.openAngle = BOOK_OPEN_ANGLE;
+        state.fallAmount = 0;
+        state.fallBounce = 0;
         bookParts.setDoorVisualState({ prepared: true, closed: false });
         doorCalm = 1;
         doorUpright = 1;
@@ -2765,6 +3013,137 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         runBlendR = 0;
         holdIntensityR = 0;
         amusedWeightR = 1;
+      } else if (state.openPhase === 'knockingDown') {
+        // Act 7: Broccoli slams into the open pages -> book is knocked flat backward onto the meadow!
+        state.openElapsed += dt;
+        const kt = state.openElapsed;
+        const FALL_DUR = 0.44;
+        const BOUNCE_DUR = 0.24;
+        bookParts.setDoorVisualState({ prepared: true, closed: false });
+        doorCalm = 1;
+        doorUpright = 1;
+
+        if (kt < FALL_DUR) {
+          // Momentum-driven knockdown: brisk initial impulse from broccoli smash + gravity acceleration into turf
+          const u = kt / FALL_DUR;
+          const fallEase = 1 - Math.pow(1 - u, 1.55) * (1 - 0.55 * u);
+          state.fallAmount = Math.min(1, fallEase);
+          state.fallBounce = 0;
+        } else if (kt < FALL_DUR + BOUNCE_DUR) {
+          const bu = (kt - FALL_DUR) / BOUNCE_DUR;
+          state.fallAmount = 1;
+          // Crisp damped bounce as heavy hardcover thuds onto soft meadow turf
+          state.fallBounce = Math.sin(bu * Math.PI) * 0.055 * (1 - bu * 0.55);
+        } else {
+          state.fallAmount = 1;
+          state.fallBounce = 0;
+          state.openPhase = 'fallen';
+        }
+        state.openAngle = lerp(BOOK_OPEN_ANGLE, BOOK_FALLEN_OPEN_ANGLE, smoothstep(0.10, 0.96, state.fallAmount));
+
+        // CarrierL escapes swiftly around the falling left cover to the foreground-left spot;
+        // CarrierR stays completely planted at its Act 6 position!
+        const scootU = easeOutCubic(Math.min(1, kt / 0.42));
+        const smt = 1 - scootU;
+        tmpPosL.set(
+          smt * smt * doorHidePosL.x + 2 * smt * scootU * fallenEscapeMidL.x + scootU * scootU * fallenPosL.x,
+          0,
+          smt * smt * doorHidePosL.z + 2 * smt * scootU * fallenEscapeMidL.z + scootU * scootU * fallenPosL.z
+        );
+        const escTanX =
+          2 * smt * (fallenEscapeMidL.x - doorHidePosL.x) +
+          2 * scootU * (fallenPosL.x - fallenEscapeMidL.x);
+        const escTanZ =
+          2 * smt * (fallenEscapeMidL.z - doorHidePosL.z) +
+          2 * scootU * (fallenPosL.z - fallenEscapeMidL.z);
+        yawL = lerpAngle(Math.atan2(escTanX, escTanZ), fallenYawL, smoothstep(0.55, 1.0, scootU));
+        runBlendL = Math.sin(scootU * Math.PI) * 0.92;
+        runPhaseL = kt * 28.0;
+        holdIntensityL = 0;
+        hideWeightL = 1 - smoothstep(0.0, 0.22, scootU);
+        confusedWeightL = smoothstep(0.60, 1.0, scootU) * 0.45;
+
+        tmpPosR.set(
+          lerp(doorStandPosR.x, fallenPosR.x, scootU),
+          0,
+          lerp(doorStandPosR.z, fallenPosR.z, scootU)
+        );
+        yawR = lerpAngle(doorStandYawR, fallenYawR, scootU);
+        runBlendR = Math.sin(scootU * Math.PI) * 0.72;
+        runPhaseR = kt * 26.0;
+        holdIntensityR = 0;
+        amusedWeightR = 1 - smoothstep(0.0, 0.18, kt);
+        confusedWeightR = smoothstep(0.18, 0.48, kt) * 0.45;
+      } else if (state.openPhase === 'fallen') {
+        state.openAngle = BOOK_FALLEN_OPEN_ANGLE;
+        state.fallAmount = 1;
+        state.fallBounce = 0;
+        bookParts.setDoorVisualState({ prepared: true, closed: false });
+        doorCalm = 1;
+        doorUpright = 1;
+
+        tmpPosL.copy(fallenPosL);
+        yawL = fallenYawL;
+        runBlendL = 0;
+        holdIntensityL = 0;
+        confusedWeightL = 0.45;
+
+        tmpPosR.copy(fallenPosR);
+        yawR = fallenYawR;
+        runBlendR = 0;
+        holdIntensityR = 0;
+        confusedWeightR = 0.45;
+      } else if (state.openPhase === 'risingFromFallen') {
+        // Reverse transition Act 7 -> Act 6: book springs smoothly back upright into open door state
+        state.openElapsed += dt;
+        const rt = state.openElapsed;
+        const RISE_DUR = 0.48;
+        const u = Math.min(1, rt / RISE_DUR);
+        const riseEase = easeInOutQuad(u);
+        const rmt = 1 - riseEase;
+        bookParts.setDoorVisualState({ prepared: true, closed: false });
+        doorCalm = 1;
+        doorUpright = 1;
+
+        state.fallAmount = lerp(state.fallStartAmount, 0, riseEase);
+        state.fallBounce = 0;
+        state.openAngle = lerp(BOOK_FALLEN_OPEN_ANGLE, BOOK_OPEN_ANGLE, riseEase);
+
+        tmpPosL.set(
+          rmt * rmt * fallenPosL.x + 2 * rmt * riseEase * fallenEscapeMidL.x + riseEase * riseEase * doorHidePosL.x,
+          0,
+          rmt * rmt * fallenPosL.z + 2 * rmt * riseEase * fallenEscapeMidL.z + riseEase * riseEase * doorHidePosL.z
+        );
+        const retTanX =
+          2 * rmt * (fallenEscapeMidL.x - fallenPosL.x) +
+          2 * riseEase * (doorHidePosL.x - fallenEscapeMidL.x);
+        const retTanZ =
+          2 * rmt * (fallenEscapeMidL.z - fallenPosL.z) +
+          2 * riseEase * (doorHidePosL.z - fallenEscapeMidL.z);
+        yawL = lerpAngle(Math.atan2(retTanX, retTanZ), doorHideYawL, smoothstep(0.55, 1.0, u));
+        runBlendL = Math.sin(u * Math.PI) * 0.82;
+        runPhaseL = rt * 25.0;
+        holdIntensityL = 0;
+        hideWeightL = smoothstep(0.50, 1.0, u);
+        confusedWeightL = (1 - smoothstep(0.0, 0.45, u)) * 0.45;
+
+        tmpPosR.set(
+          lerp(fallenPosR.x, doorStandPosR.x, riseEase),
+          0,
+          lerp(fallenPosR.z, doorStandPosR.z, riseEase)
+        );
+        yawR = lerpAngle(fallenYawR, doorStandYawR, riseEase);
+        runBlendR = Math.sin(u * Math.PI) * 0.65;
+        runPhaseR = rt * 24.0;
+        holdIntensityR = 0;
+        amusedWeightR = smoothstep(0.45, 1.0, u);
+        confusedWeightR = (1 - smoothstep(0.0, 0.45, u)) * 0.45;
+
+        if (u >= 1) {
+          state.openPhase = 'doorOpen';
+          state.fallAmount = 0;
+          state.openAngle = BOOK_OPEN_ANGLE;
+        }
       } else if (state.openPhase === 'closing') {
         state.openElapsed += dt;
         const ct = state.openElapsed;
@@ -2813,7 +3192,16 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       frontCoverHinge.rotation.y = state.openAngle;
       const openProgress = Math.max(0, Math.min(1, state.openAngle / BOOK_OPEN_ANGLE));
       gutterBridge.visible = openProgress > 0.62;
-      if (openProgress > 0.08 && state.openPhase !== 'doorOpening' && state.openPhase !== 'doorOpen' && state.openPhase !== 'doorClosing') {
+      if (
+        openProgress > 0.08 &&
+        state.openPhase !== 'doorOpening' &&
+        state.openPhase !== 'doorOpen' &&
+        state.openPhase !== 'doorClosing' &&
+        state.openPhase !== 'waitingImpact' &&
+        state.openPhase !== 'knockingDown' &&
+        state.openPhase !== 'fallen' &&
+        state.openPhase !== 'risingFromFallen'
+      ) {
         bookParts.updateLeftPageAnimation(elapsed);
       }
       const pagesMoving = openProgress > 0.03 && openProgress < 0.97;
@@ -2909,14 +3297,15 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       const buckleRoll = (buckleCurveL - buckleCurveR) * 0.026 * bookShakeScale;
 
       const settledBookPitch = lerp(BOOK_REST_PITCH, 0.0, doorUpright);
-      const targetPitch =
+      const uprightPitch =
         lerp(-1.22, settledBookPitch, heaveEase) +
         overshoot +
         buckleLeanBack +
         tremorMicroPitch;
+      const targetPitch = lerp(uprightPitch, fallenBookPitch, state.fallAmount) + state.fallBounce;
       const carryYaw = lerpAngle(travelYaw + 0.18, BOOK_TARGET_YAW, smoothstep(0.32, 0.96, t));
       const carryRoll = Math.sin(runPhaseR) * 0.04 * runBlendR;
-      const targetRoll = lerp(carryRoll, buckleRoll + tremorMicroRoll, smoothstep(0.95, 1.35, t));
+      const targetRoll = lerp(carryRoll, buckleRoll + tremorMicroRoll, smoothstep(0.95, 1.35, t)) * (1 - state.fallAmount);
 
       // While horizontal during the dash, shift pivot forward so book center stays over running carriers;
       // as it lands and pitches upright, its bottom edge plants firmly on the ground at (BOOK_TARGET_X, bookGroundedY, BOOK_TARGET_Z)!
@@ -2927,7 +3316,8 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       const dashGroundY = getTerrainHeight(tmpPos.x, tmpPos.z);
       const dashBookY = dashGroundY + 0.42 + (hopL + hopR) * 0.55;
       const plantDrop = smoothstep(0.96, 1.22, t);
-      const by = lerp(dashBookY, bookGroundedY, plantDrop);
+      const uprightBookY = lerp(dashBookY, bookGroundedY, plantDrop);
+      const by = lerp(uprightBookY, fallenBookY, state.fallAmount);
 
       bookHolder.position.set(bx, by, bz);
       bookHolder.rotation.order = 'YXZ';
@@ -2953,10 +3343,17 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         sweatR.update(dt, false, tmpHeadWorld, tmpOutDir);
       }
 
-      // 3b. Act 5 & Act 6 comic speech bubbles above the grasshoppers
+      // 3b. Act 5, Act 6 & Act 7 comic speech bubbles above the grasshoppers
       const isAct5Bubbles = state.mode === 'holding' && (state.openPhase === 'doorClosing' || state.openPhase === 'door');
-      const isAct6Bubble = state.mode === 'holding' && (state.openPhase === 'doorOpening' || state.openPhase === 'doorOpen');
-      if (isAct5Bubbles || isAct6Bubble) {
+      const isAct6Bubble =
+        state.mode === 'holding' &&
+        (state.openPhase === 'doorOpening' ||
+          state.openPhase === 'doorOpen' ||
+          state.openPhase === 'waitingImpact' ||
+          state.openPhase === 'risingFromFallen');
+      const isAct7Bubble =
+        state.mode === 'holding' && (state.openPhase === 'knockingDown' || state.openPhase === 'fallen');
+      if (isAct5Bubbles || isAct6Bubble || isAct7Bubble) {
         const popCurve = (u) => {
           if (u <= 0) return 0;
           if (u >= 1) return 1;
@@ -2967,7 +3364,11 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           : 0;
         const uR = isAct5Bubbles
           ? (state.openPhase === 'door' ? 1 : Math.max(0, Math.min(1, (state.openElapsed - 1.74) / 0.28)))
-          : (state.openPhase === 'doorOpen' ? 1 : Math.max(0, Math.min(1, (state.openElapsed - 1.48) / 0.26)));
+          : isAct7Bubble
+            ? (state.openPhase === 'fallen' ? 1 : Math.max(0, Math.min(1, (state.openElapsed - 0.16) / 0.24)))
+            : (state.openPhase === 'doorOpen' || state.openPhase === 'waitingImpact' || state.openPhase === 'risingFromFallen'
+              ? 1
+              : Math.max(0, Math.min(1, (state.openElapsed - 1.48) / 0.26)));
         const sL = popCurve(uL);
         const sR = popCurve(uR);
 
@@ -2995,17 +3396,19 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           carrierR.headPivot.group.getWorldPosition(tmpHeadWorld);
           bubbleR.visible = true;
 
-          if (isAct6Bubble) {
-            if (bubbleMatR.map !== laughEmojiTexR) {
-              bubbleMatR.map = laughEmojiTexR;
+          if (isAct6Bubble || isAct7Bubble) {
+            const targetTex = isAct7Bubble ? vomitEmojiTexR : laughEmojiTexR;
+            if (bubbleMatR.map !== targetTex) {
+              bubbleMatR.map = targetTex;
             }
-            // Playful comic jitter & squash-and-stretch shake for the laughing ">_<" emoji bubble
+            // Playful comic jitter & squash-and-stretch shake for the Act 6 laughing / Act 7 vomiting emoji bubble
             const jitterX = Math.sin(elapsed * 34.0) * 0.011 + Math.cos(elapsed * 53.0) * 0.006;
             const jitterY = Math.cos(elapsed * 39.0) * 0.010 + Math.sin(elapsed * 61.0) * 0.005;
             const squashX = 1 + Math.sin(elapsed * 18.0) * 0.065;
             const squashY = 1 - Math.sin(elapsed * 18.0) * 0.055;
+            const xOff = isAct7Bubble ? -0.02 : 0.08;
             bubbleR.position.set(
-              tmpHeadWorld.x + 0.08 + jitterX,
+              tmpHeadWorld.x + xOff + jitterX,
               tmpHeadWorld.y + 0.58 + jitterY,
               tmpHeadWorld.z + 0.04
             );
@@ -3161,8 +3564,12 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     activate,
     deactivate,
     triggerStrainJolt,
+    triggerImpactKnockdown,
+    getPageAnchorWorld,
+    getFallAmount: () => state.fallAmount,
+    isFallen: () => state.mode === 'holding' && state.openPhase === 'fallen',
     isActive: () => state.mode === 'entering' || state.mode === 'holding',
-    isOpen: () => state.mode === 'holding' && (state.openPhase === 'open' || (state.openPhase === 'opening' && state.openElapsed >= 1.26)),
+    isOpen: () => state.mode === 'holding' && (state.openPhase === 'open' || state.openPhase === 'doorOpen' || state.openPhase === 'fallen' || (state.openPhase === 'opening' && state.openElapsed >= 1.26) || (state.openPhase === 'doorOpening' && state.openElapsed >= 1.34)),
     update,
   };
 }

@@ -1,0 +1,11 @@
+Model Information:
+* title:	Cool Broccoli
+* source:	https://sketchfab.com/3d-models/cool-broccoli-5744520600de4934b44cc3e5005da2c1
+* author:	FeatheredSnek (https://sketchfab.com/FeatheredSnek)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Cool Broccoli" (https://sketchfab.com/3d-models/cool-broccoli-5744520600de4934b44cc3e5005da2c1) by FeatheredSnek (https://sketchfab.com/FeatheredSnek) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
