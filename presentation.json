@@ -901,7 +901,18 @@
         "rocksVisible": false,
         "scrimOpacity": 0
       },
-      "textLayout": []
+      "textLayout": [],
+      "props": {
+        "carrierL": {
+          "dx": 0.6841,
+          "dy": -0.1158,
+          "dz": 0.789,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "scale": 1
+        }
+      }
     },
     "8": {
       "scene": {
@@ -1107,5 +1118,5 @@
       }
     }
   },
-  "revision": "348bf84b-7831-4a17-99ba-e0c2b4b5418d"
+  "revision": "310abfce-deab-4365-8a41-f1d2e155ccaf"
 }
