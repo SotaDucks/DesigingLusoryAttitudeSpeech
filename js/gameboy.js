@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import {
+  copyPropTransform,
+  createIdentityPropTransform,
+  dampPropTransform,
+  markPropGroup,
+  normalizePropTransform,
+  propTransformToQuat,
+} from './prop-transforms.js';
 import { getTerrainHeight, HERO_LAYOUT } from './utils.js';
 
 /**
@@ -1155,6 +1163,33 @@ export function createGameBoy() {
   root.rotation.z = -0.035; // tiny organic playful lean in the moss!
   root.updateMatrixWorld(true);
 
+  markPropGroup(root, 'gameboy');
+  const basePosX = HERO_LAYOUT.gameboyPos.x;
+  const basePosZ = HERO_LAYOUT.gameboyPos.z;
+  const baseQuat = root.quaternion.clone();
+  const propTarget = createIdentityPropTransform();
+  const propCurrent = createIdentityPropTransform();
+  const propDeltaQuat = new THREE.Quaternion();
+
+  function applyPropTransformNow() {
+    const gx = basePosX + propCurrent.dx;
+    const gz = basePosZ + propCurrent.dz;
+    const gy = getTerrainHeight(gx, gz) - sinkDepth + propCurrent.dy;
+    root.position.set(gx, gy, gz);
+    propTransformToQuat(propCurrent, propDeltaQuat);
+    root.quaternion.copy(propDeltaQuat).multiply(baseQuat);
+    root.scale.setScalar(propCurrent.scale);
+  }
+
+  function setPropTransform(rawTx, { instant = false } = {}) {
+    copyPropTransform(propTarget, normalizePropTransform(rawTx));
+    if (instant) {
+      copyPropTransform(propCurrent, propTarget);
+      applyPropTransformNow();
+      root.updateMatrixWorld(true);
+    }
+  }
+
   // Button depression & spring animation state
   const anim = {
     aDepth: 0,
@@ -1209,6 +1244,8 @@ export function createGameBoy() {
     visibleHeight: H - sinkDepth,
     pressButton,
     setScreenMode: lcd.setMode,
+    setPropTransform,
+    getPropTransform: () => ({ ...propTarget }),
     getButtonWorldPosition(which = 'A') {
       if (which === 'A') return getWorldPosOf(buttonA, new THREE.Vector3(0, 0, 0.075));
       if (which === 'B') return getWorldPosOf(buttonB, new THREE.Vector3(0, 0, 0.075));
@@ -1224,6 +1261,9 @@ export function createGameBoy() {
       return new THREE.Vector3(0, 0, 1).applyQuaternion(q).normalize();
     },
     update(dt, elapsed) {
+      dampPropTransform(propCurrent, propTarget, 6.5, dt);
+      applyPropTransformNow();
+
       // Smooth springy physical depression of A / B / D-pad
       const speed = 1 - Math.exp(-28 * dt);
       anim.aDepth += (anim.aTarget - anim.aDepth) * speed;

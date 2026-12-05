@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { createGrasshopperRig } from './grasshopper.js';
-import { createBogostSign, createProtestSign } from './protest-sign.js';
+import {
+  IDENTITY_PROP_TRANSFORM,
+  copyPropTransform,
+  createIdentityPropTransform,
+  lerpPropTransform,
+  markPropGroup,
+  normalizePropTransform,
+  propTransformToQuat,
+} from './prop-transforms.js';
+import { createBogostMask, createBogostSign, createProtestSign } from './protest-sign.js';
 import { damp, getTerrainHeight, lerp, smoothstep } from './utils.js';
 
 // Target staging for Act 2: foreground-left closer to Act 2's pulled-back camera (matching red-box framing)
@@ -1671,6 +1680,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   const gutterBridge = bookParts.gutterBridge;
   const bookHolder = new THREE.Group();
   bookHolder.name = 'BookTransformHolder';
+  markPropGroup(bookHolder, 'book');
   bookHolder.add(book);
   root.add(bookHolder);
 
@@ -1678,6 +1688,8 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   const carrierScale = heroWorldScale * 0.85;
   const carrierL = createGrasshopperRig(grasshopperAssets, 'CarrierL');
   const carrierR = createGrasshopperRig(grasshopperAssets, 'CarrierR');
+  markPropGroup(carrierL.rigRoot, 'carrierL');
+  markPropGroup(carrierR.rigRoot, 'carrierR');
   carrierL.rigRoot.scale.setScalar(carrierScale);
   carrierR.rigRoot.scale.setScalar(carrierScale);
   root.add(carrierL.rigRoot);
@@ -1755,6 +1767,10 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   carrierR.rigRoot.add(bogostSign);
   const bogostHand = carrierR.frontLegLPivot.group;
   const bogostGrip = new THREE.Vector3(0.072, -0.071, 0.056);
+
+  const bogostMaskObj = await createBogostMask();
+  const bogostMask = bogostMaskObj.group;
+  carrierR.headPivot.group.add(bogostMask);
 
   // Sweat bead pools in world-space (attached to Act 2 root)
   const sweatL = createSweatBeadPool(root, 2, 0.4);
@@ -1936,7 +1952,71 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   const tmpOutDir = new THREE.Vector3();
   const tmpArcTarget = new THREE.Vector3();
   const pageNormalRotX = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI * 0.5);
+  const UP_AXIS = new THREE.Vector3(0, 1, 0);
+  const IDENTITY_QUAT = new THREE.Quaternion();
+  const baseQuatL = new THREE.Quaternion();
+  const baseQuatR = new THREE.Quaternion();
+  const deltaQuatL = new THREE.Quaternion();
+  const deltaQuatR = new THREE.Quaternion();
+  const baseBookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const baseBookQuat = new THREE.Quaternion();
+  const deltaBookQuat = new THREE.Quaternion();
+  const propTargets = {
+    book: createIdentityPropTransform(),
+    carrierL: createIdentityPropTransform(),
+    carrierR: createIdentityPropTransform(),
+  };
+  const propFrom = {
+    book: createIdentityPropTransform(),
+    carrierL: createIdentityPropTransform(),
+    carrierR: createIdentityPropTransform(),
+  };
+  const propCurrent = {
+    book: createIdentityPropTransform(),
+    carrierL: createIdentityPropTransform(),
+    carrierR: createIdentityPropTransform(),
+  };
+  const tmpP2 = new THREE.Vector3();
+  const tmpP3 = new THREE.Vector3();
+  const STEADY_TRANS_DUR = 0.56;
+  let steadyTransT = STEADY_TRANS_DUR;
+  let rightSignFrom = 0;
+  let rightSignTargetAtStart = 0;
+  let propJogPhaseL = 0;
+  let propJogPhaseR = 0;
   let lastElapsed = 0;
+
+  function commitPropTransition() {
+    for (const key of ['book', 'carrierL', 'carrierR']) {
+      copyPropTransform(propCurrent[key], propTargets[key]);
+      copyPropTransform(propFrom[key], propTargets[key]);
+    }
+    steadyTransT = STEADY_TRANS_DUR;
+    rightSignFrom = state.rightSignActive && state.openPhase === 'fallen' ? 1 : 0;
+    rightSignTargetAtStart = rightSignFrom;
+  }
+
+  function setProps(propsMap, { instant = false } = {}) {
+    for (const key of ['book', 'carrierL', 'carrierR']) {
+      const nextTx = normalizePropTransform(propsMap?.[key]);
+      if (instant) {
+        copyPropTransform(propTargets[key], nextTx);
+        copyPropTransform(propFrom[key], nextTx);
+        copyPropTransform(propCurrent[key], nextTx);
+      } else {
+        copyPropTransform(propFrom[key], propCurrent[key]);
+        copyPropTransform(propTargets[key], nextTx);
+      }
+    }
+    if (instant) {
+      steadyTransT = STEADY_TRANS_DUR;
+      if (state.mode !== 'hidden') {
+        update(0, lastElapsed);
+      }
+    } else {
+      steadyTransT = 0;
+    }
+  }
 
   /**
    * Immediately snaps the 3D book/door & carrier grasshoppers to the declarative
@@ -1945,6 +2025,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   function snapToMode(mode) {
     protestSign.visible = false;
     bogostSign.visible = false;
+    bogostMask.visible = false;
     state.buckleL = 0;
     state.buckleR = 0;
     state.nextBuckleIn = 1.6;
@@ -2256,14 +2337,42 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     return outPos;
   }
 
-  function setMode(mode, { instant = false, signMode, rightSignMode } = {}) {
+  function setMode(mode, { instant = false, signMode, rightSignMode, props } = {}) {
     sign.setFace(signMode, { instant });
     state.rightSignActive = rightSignMode === 'bogost';
+    const wasHidden = state.mode === 'hidden';
+    const prevRightSign = state.rightSignProgress;
+    const nextRightSignTarget = state.rightSignActive && mode === 'fallen' ? 1 : 0;
+
+    if (props !== undefined) {
+      for (const key of ['book', 'carrierL', 'carrierR']) {
+        const nextTx = normalizePropTransform(props?.[key]);
+        if (instant) {
+          copyPropTransform(propTargets[key], nextTx);
+          copyPropTransform(propFrom[key], nextTx);
+          copyPropTransform(propCurrent[key], nextTx);
+        } else {
+          copyPropTransform(propFrom[key], wasHidden ? IDENTITY_PROP_TRANSFORM : propCurrent[key]);
+          copyPropTransform(propTargets[key], nextTx);
+          if (wasHidden) {
+            copyPropTransform(propCurrent[key], IDENTITY_PROP_TRANSFORM);
+          }
+        }
+      }
+    }
     if (instant) {
-      state.rightSignProgress = state.rightSignActive && mode === 'fallen' ? 1 : 0;
+      state.rightSignProgress = nextRightSignTarget;
+      rightSignFrom = nextRightSignTarget;
+      rightSignTargetAtStart = nextRightSignTarget;
+      steadyTransT = STEADY_TRANS_DUR;
       snapToMode(mode);
       return;
     }
+
+    rightSignFrom = prevRightSign;
+    rightSignTargetAtStart = nextRightSignTarget;
+    steadyTransT = 0;
+
     if (mode === 'fallen') setTargetAct(6);
     else if (mode === 'doorOpen') setTargetAct(5);
     else if (mode === 'door') setTargetAct(4);
@@ -2653,6 +2762,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     lastElapsed = elapsed;
     protestSign.visible = false;
     bogostSign.visible = false;
+    bogostMask.visible = false;
     if (state.mode === 'hidden') {
       state.rightSignProgress = 0;
       bubbleL.visible = false;
@@ -2663,9 +2773,11 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     }
 
     const rightSignTarget = state.rightSignActive && state.openPhase === 'fallen' ? 1 : 0;
-    state.rightSignProgress = dt === 0
-      ? rightSignTarget
-      : damp(state.rightSignProgress, rightSignTarget, 7.5, dt);
+    if (state.openPhase !== 'fallen') {
+      state.rightSignProgress = 0;
+      rightSignFrom = 0;
+      rightSignTargetAtStart = 0;
+    }
 
     // Decay interactive poke jolt
     state.pokeJolt = Math.max(0, state.pokeJolt - dt * 2.4);
@@ -2694,6 +2806,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
 
       if (state.mode === 'entering' && t >= HEAVE_END + 0.16) {
         state.mode = 'holding';
+        commitPropTransition();
         if ((state.targetAct === 3 || state.targetAct === 4 || state.targetAct === 5) && state.openPhase === 'closed') {
           state.openPhase = 'opening';
           state.openElapsed = 0;
@@ -2722,10 +2835,12 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       const buckleCurveL = Math.sin(state.buckleL * Math.PI);
       const buckleCurveR = Math.sin(state.buckleR * Math.PI);
 
-      // 1. Compute sprint path progress (Act 2 entry)
+      // 1. Compute sprint path progress (Act 2 -> Act 3 entry: bakes Act 3's book target directly into curve!)
       const dashU = Math.min(1, t / DASH_DUR);
       const pathS = easeOutCubic(dashU);
-      sampleCubicXZ(PATH_P0, PATH_P1, PATH_P2, PATH_P3, pathS, tmpPos, tmpTan);
+      tmpP2.set(PATH_P2.x + propTargets.book.dx * 0.45, 0, PATH_P2.z + propTargets.book.dz * 0.45);
+      tmpP3.set(BOOK_TARGET_X + propTargets.book.dx, 0, BOOK_TARGET_Z + propTargets.book.dz);
+      sampleCubicXZ(PATH_P0, PATH_P1, tmpP2, tmpP3, pathS, tmpPos, tmpTan);
       const travelYaw = Math.atan2(tmpTan.x, tmpTan.z);
 
       const perpX = tmpTan.z;
@@ -2741,8 +2856,32 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       let runBlendL = 1.0 - smoothstep(0.90, 1.18, t);
       let runBlendR = 1.0 - smoothstep(0.90, 1.18, t);
 
-      tmpPosL.set(lerp(dashPosLx, bracePosL.x, alignT), 0, lerp(dashPosLz, bracePosL.z, alignT));
-      tmpPosR.set(lerp(dashPosRx, bracePosR.x, alignT), 0, lerp(dashPosRz, bracePosR.z, alignT));
+      let carrierPosIncludesPropL = false;
+      let carrierPosIncludesPropR = false;
+      let bookPosIncludesProp = false;
+
+      if (state.mode === 'entering') {
+        const enterPropU = easeOutCubic(Math.min(1, t / HEAVE_END));
+        lerpPropTransform(IDENTITY_PROP_TRANSFORM, propTargets.book, enterPropU, propCurrent.book);
+        lerpPropTransform(IDENTITY_PROP_TRANSFORM, propTargets.carrierL, enterPropU, propCurrent.carrierL);
+        lerpPropTransform(IDENTITY_PROP_TRANSFORM, propTargets.carrierR, enterPropU, propCurrent.carrierR);
+        tmpPosL.set(
+          lerp(dashPosLx, bracePosL.x + propTargets.carrierL.dx, alignT),
+          0,
+          lerp(dashPosLz, bracePosL.z + propTargets.carrierL.dz, alignT)
+        );
+        tmpPosR.set(
+          lerp(dashPosRx, bracePosR.x + propTargets.carrierR.dx, alignT),
+          0,
+          lerp(dashPosRz, bracePosR.z + propTargets.carrierR.dz, alignT)
+        );
+        carrierPosIncludesPropL = true;
+        carrierPosIncludesPropR = true;
+        bookPosIncludesProp = true;
+      } else {
+        tmpPosL.set(lerp(dashPosLx, bracePosL.x, alignT), 0, lerp(dashPosLz, bracePosL.z, alignT));
+        tmpPosR.set(lerp(dashPosRx, bracePosR.x, alignT), 0, lerp(dashPosRz, bracePosR.z, alignT));
+      }
       let yawL = lerpAngle(travelYaw, braceYawL, alignT);
       let yawR = lerpAngle(travelYaw, braceYawR, alignT);
 
@@ -2771,6 +2910,10 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       if (state.openPhase === 'opening') {
         state.openElapsed += dt;
         const ot = state.openElapsed;
+        const openPropU = easeInOutQuad(Math.min(1, ot / 1.76));
+        lerpPropTransform(propFrom.book, propTargets.book, openPropU, propCurrent.book);
+        lerpPropTransform(propFrom.carrierL, propTargets.carrierL, openPropU, propCurrent.carrierL);
+        lerpPropTransform(propFrom.carrierR, propTargets.carrierR, openPropU, propCurrent.carrierR);
 
         if (ot < 0.48) {
           // Beat 1: Scamper from behind spine around to front-right of cover
@@ -2829,6 +2972,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
             state.openElapsed = 0;
           } else {
             state.openPhase = 'open';
+            commitPropTransition();
           }
           coverTargetAngle = BOOK_OPEN_ANGLE;
           tmpPosL.copy(openBracePosL);
@@ -2851,6 +2995,10 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         // the steady upright PULLSH door and scratch their heads in confusion.
         state.openElapsed += dt;
         const ct = state.openElapsed;
+        const dcPropU = easeInOutQuad(Math.min(1, ct / 1.92));
+        lerpPropTransform(propFrom.book, propTargets.book, dcPropU, propCurrent.book);
+        lerpPropTransform(propFrom.carrierL, propTargets.carrierL, dcPropU, propCurrent.carrierL);
+        lerpPropTransform(propFrom.carrierR, propTargets.carrierR, dcPropU, propCurrent.carrierR);
 
         if (ct < 0.36) {
           const u = easeInOutQuad(ct / 0.36);
@@ -2924,6 +3072,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
             bookParts.setDoorVisualState({ prepared: true, closed: false });
           } else {
             state.openPhase = 'door';
+            commitPropTransition();
             bookParts.setDoorVisualState({ prepared: true, closed: true });
           }
           state.openAngle = 0;
@@ -2963,6 +3112,10 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         // Act 6: CarrierL walks up and opens the wooden door like a book into the two-page spread, then hides behind it!
         state.openElapsed += dt;
         const ot = state.openElapsed;
+        const doPropU = easeInOutQuad(Math.min(1, ot / 1.84));
+        lerpPropTransform(propFrom.book, propTargets.book, doPropU, propCurrent.book);
+        lerpPropTransform(propFrom.carrierL, propTargets.carrierL, doPropU, propCurrent.carrierL);
+        lerpPropTransform(propFrom.carrierR, propTargets.carrierR, doPropU, propCurrent.carrierR);
         bookParts.setDoorVisualState({ prepared: true, closed: false });
         doorCalm = 1;
         doorUpright = 1;
@@ -3019,6 +3172,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           amusedWeightR = 1;
         } else {
           state.openPhase = 'doorOpen';
+          commitPropTransition();
           state.openAngle = BOOK_OPEN_ANGLE;
           tmpPosL.copy(doorHidePosL);
           yawL = doorHideYawL;
@@ -3071,24 +3225,30 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           state.fallAmount = 1;
           state.fallBounce = 0;
           state.openPhase = 'fallen';
+          commitPropTransition();
         }
         state.openAngle = lerp(BOOK_OPEN_ANGLE, BOOK_FALLEN_OPEN_ANGLE, smoothstep(0.10, 0.96, state.fallAmount));
 
-        // CarrierL escapes swiftly around the falling left cover to the foreground-left spot;
-        // CarrierR stays completely planted at its Act 6 position!
+        // Single-stage knockdown: book & both carriers move directly from outgoing act pose -> Act 7 target pose!
+        lerpPropTransform(propFrom.book, propTargets.book, state.fallAmount, propCurrent.book);
         const scootU = easeOutCubic(Math.min(1, kt / 0.42));
+        lerpPropTransform(propFrom.carrierL, propTargets.carrierL, scootU, propCurrent.carrierL);
+        lerpPropTransform(propFrom.carrierR, propTargets.carrierR, scootU, propCurrent.carrierR);
+
         const smt = 1 - scootU;
+        const startLx = doorHidePosL.x + propFrom.carrierL.dx;
+        const startLz = doorHidePosL.z + propFrom.carrierL.dz;
+        const endLx = fallenPosL.x + propTargets.carrierL.dx;
+        const endLz = fallenPosL.z + propTargets.carrierL.dz;
+        const midLx = fallenEscapeMidL.x + (propFrom.carrierL.dx + propTargets.carrierL.dx) * 0.5;
+        const midLz = fallenEscapeMidL.z + (propFrom.carrierL.dz + propTargets.carrierL.dz) * 0.5;
         tmpPosL.set(
-          smt * smt * doorHidePosL.x + 2 * smt * scootU * fallenEscapeMidL.x + scootU * scootU * fallenPosL.x,
+          smt * smt * startLx + 2 * smt * scootU * midLx + scootU * scootU * endLx,
           0,
-          smt * smt * doorHidePosL.z + 2 * smt * scootU * fallenEscapeMidL.z + scootU * scootU * fallenPosL.z
+          smt * smt * startLz + 2 * smt * scootU * midLz + scootU * scootU * endLz
         );
-        const escTanX =
-          2 * smt * (fallenEscapeMidL.x - doorHidePosL.x) +
-          2 * scootU * (fallenPosL.x - fallenEscapeMidL.x);
-        const escTanZ =
-          2 * smt * (fallenEscapeMidL.z - doorHidePosL.z) +
-          2 * scootU * (fallenPosL.z - fallenEscapeMidL.z);
+        const escTanX = 2 * smt * (midLx - startLx) + 2 * scootU * (endLx - midLx);
+        const escTanZ = 2 * smt * (midLz - startLz) + 2 * scootU * (endLz - midLz);
         yawL = lerpAngle(Math.atan2(escTanX, escTanZ), fallenYawL, smoothstep(0.55, 1.0, scootU));
         runBlendL = Math.sin(scootU * Math.PI) * 0.92;
         runPhaseL = kt * 28.0;
@@ -3096,18 +3256,20 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         hideWeightL = 1 - smoothstep(0.0, 0.22, scootU);
         confusedWeightL = smoothstep(0.60, 1.0, scootU) * 0.45;
         protestLift = smoothstep(0.30, 0.66, kt);
+        carrierPosIncludesPropL = true;
 
-        tmpPosR.set(
-          lerp(doorStandPosR.x, fallenPosR.x, scootU),
-          0,
-          lerp(doorStandPosR.z, fallenPosR.z, scootU)
-        );
+        const startRx = doorStandPosR.x + propFrom.carrierR.dx;
+        const startRz = doorStandPosR.z + propFrom.carrierR.dz;
+        const endRx = fallenPosR.x + propTargets.carrierR.dx;
+        const endRz = fallenPosR.z + propTargets.carrierR.dz;
+        tmpPosR.set(lerp(startRx, endRx, scootU), 0, lerp(startRz, endRz, scootU));
         yawR = lerpAngle(doorStandYawR, fallenYawR, scootU);
         runBlendR = Math.sin(scootU * Math.PI) * 0.72;
         runPhaseR = kt * 26.0;
         holdIntensityR = 0;
         amusedWeightR = 1 - smoothstep(0.0, 0.18, kt);
         confusedWeightR = smoothstep(0.18, 0.48, kt) * 0.45;
+        carrierPosIncludesPropR = true;
       } else if (state.openPhase === 'fallen') {
         state.openAngle = BOOK_FALLEN_OPEN_ANGLE;
         state.fallAmount = 1;
@@ -3116,26 +3278,60 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         doorCalm = 1;
         doorUpright = 1;
 
-        tmpPosL.copy(fallenPosL);
+        if (dt > 0 && steadyTransT < STEADY_TRANS_DUR) {
+          steadyTransT = Math.min(STEADY_TRANS_DUR, steadyTransT + dt);
+        }
+        const su = steadyTransT >= STEADY_TRANS_DUR ? 1 : easeInOutQuad(steadyTransT / STEADY_TRANS_DUR);
+        lerpPropTransform(propFrom.book, propTargets.book, su, propCurrent.book);
+        lerpPropTransform(propFrom.carrierL, propTargets.carrierL, su, propCurrent.carrierL);
+        lerpPropTransform(propFrom.carrierR, propTargets.carrierR, su, propCurrent.carrierR);
+        state.rightSignProgress = su >= 1 ? rightSignTarget : lerp(rightSignFrom, rightSignTargetAtStart, su);
+
+        // CarrierL: single-stage jog directly from outgoing Act position -> target Act position!
+        const startLx = fallenPosL.x + propFrom.carrierL.dx;
+        const startLz = fallenPosL.z + propFrom.carrierL.dz;
+        const endLx = fallenPosL.x + propTargets.carrierL.dx;
+        const endLz = fallenPosL.z + propTargets.carrierL.dz;
+        const distL = Math.hypot(endLx - startLx, endLz - startLz);
+        tmpPosL.set(lerp(startLx, endLx, su), 0, lerp(startLz, endLz, su));
         yawL = fallenYawL;
         runBlendL = 0;
+        if (su < 1 && distL > 0.02) {
+          runBlendL = Math.sin(su * Math.PI) * THREE.MathUtils.clamp(distL / 0.55, 0.35, 0.85);
+          propJogPhaseL += dt * 24.0;
+          runPhaseL = propJogPhaseL;
+          const moveYawL = Math.atan2(endLx - startLx, endLz - startLz);
+          yawL = lerpAngle(fallenYawL, moveYawL, Math.sin(su * Math.PI) * 0.85);
+        }
         holdIntensityL = 0;
         confusedWeightL = 0.45;
         protestLift = 1;
+        carrierPosIncludesPropL = true;
 
-        const bogostU = easeInOutQuad(Math.max(0, Math.min(1, state.rightSignProgress)));
-        tmpPosR.set(
-          lerp(fallenPosR.x, bogostPosR.x, bogostU),
-          0,
-          lerp(fallenPosR.z, bogostPosR.z, bogostU)
-        );
+        // CarrierR: single-stage run directly from outgoing Act (fallen/bogost + offset) -> target Act (fallen/bogost + offset)!
+        const startBaseRx = lerp(fallenPosR.x, bogostPosR.x, rightSignFrom);
+        const startBaseRz = lerp(fallenPosR.z, bogostPosR.z, rightSignFrom);
+        const endBaseRx = lerp(fallenPosR.x, bogostPosR.x, rightSignTarget);
+        const endBaseRz = lerp(fallenPosR.z, bogostPosR.z, rightSignTarget);
+        const startRx = startBaseRx + propFrom.carrierR.dx;
+        const startRz = startBaseRz + propFrom.carrierR.dz;
+        const endRx = endBaseRx + propTargets.carrierR.dx;
+        const endRz = endBaseRz + propTargets.carrierR.dz;
+        const distR = Math.hypot(endRx - startRx, endRz - startRz);
+        tmpPosR.set(lerp(startRx, endRx, su), 0, lerp(startRz, endRz, su));
+        const bogostU = state.rightSignProgress;
         yawR = lerpAngle(fallenYawR, bogostYawR, bogostU);
-        runBlendR = Math.sin(bogostU * Math.PI) * 0.72;
-        runPhaseR = elapsed * 24.0;
+        runBlendR = 0;
+        if (su < 1 && distR > 0.02) {
+          runBlendR = Math.sin(su * Math.PI) * THREE.MathUtils.clamp(distR / 0.65, 0.45, 0.85);
+          propJogPhaseR += dt * 24.0;
+          runPhaseR = propJogPhaseR;
+        }
         holdIntensityR = 0;
         confusedWeightR = 0.45 * (1 - bogostU * 0.35);
+        carrierPosIncludesPropR = true;
       } else if (state.openPhase === 'risingFromFallen') {
-        // Reverse transition Act 7 -> Act 6: book springs smoothly back upright into open door state
+        // Reverse transition Act 7 -> Act 6: single-stage spring directly into Act 6's adjusted resting pose!
         state.openElapsed += dt;
         const rt = state.openElapsed;
         const RISE_DUR = 0.48;
@@ -3146,21 +3342,27 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         doorCalm = 1;
         doorUpright = 1;
 
+        lerpPropTransform(propFrom.book, propTargets.book, riseEase, propCurrent.book);
+        lerpPropTransform(propFrom.carrierL, propTargets.carrierL, riseEase, propCurrent.carrierL);
+        lerpPropTransform(propFrom.carrierR, propTargets.carrierR, riseEase, propCurrent.carrierR);
+
         state.fallAmount = lerp(state.fallStartAmount, 0, riseEase);
         state.fallBounce = 0;
         state.openAngle = lerp(BOOK_FALLEN_OPEN_ANGLE, BOOK_OPEN_ANGLE, riseEase);
 
+        const startLx = fallenPosL.x + propFrom.carrierL.dx;
+        const startLz = fallenPosL.z + propFrom.carrierL.dz;
+        const endLx = doorHidePosL.x + propTargets.carrierL.dx;
+        const endLz = doorHidePosL.z + propTargets.carrierL.dz;
+        const midLx = fallenEscapeMidL.x + (propFrom.carrierL.dx + propTargets.carrierL.dx) * 0.5;
+        const midLz = fallenEscapeMidL.z + (propFrom.carrierL.dz + propTargets.carrierL.dz) * 0.5;
         tmpPosL.set(
-          rmt * rmt * fallenPosL.x + 2 * rmt * riseEase * fallenEscapeMidL.x + riseEase * riseEase * doorHidePosL.x,
+          rmt * rmt * startLx + 2 * rmt * riseEase * midLx + riseEase * riseEase * endLx,
           0,
-          rmt * rmt * fallenPosL.z + 2 * rmt * riseEase * fallenEscapeMidL.z + riseEase * riseEase * doorHidePosL.z
+          rmt * rmt * startLz + 2 * rmt * riseEase * midLz + riseEase * riseEase * endLz
         );
-        const retTanX =
-          2 * rmt * (fallenEscapeMidL.x - fallenPosL.x) +
-          2 * riseEase * (doorHidePosL.x - fallenEscapeMidL.x);
-        const retTanZ =
-          2 * rmt * (fallenEscapeMidL.z - fallenPosL.z) +
-          2 * riseEase * (doorHidePosL.z - fallenEscapeMidL.z);
+        const retTanX = 2 * rmt * (midLx - startLx) + 2 * riseEase * (endLx - midLx);
+        const retTanZ = 2 * rmt * (midLz - startLz) + 2 * riseEase * (endLz - midLz);
         const returnYawL = lerpAngle(Math.atan2(retTanX, retTanZ), doorHideYawL, smoothstep(0.55, 1.0, u));
         yawL = lerpAngle(fallenYawL, returnYawL, smoothstep(0.0, 0.30, u));
         runBlendL = Math.sin(u * Math.PI) * 0.82;
@@ -3169,27 +3371,34 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         hideWeightL = smoothstep(0.50, 1.0, u);
         confusedWeightL = (1 - smoothstep(0.0, 0.45, u)) * 0.45;
         protestLift = 1 - smoothstep(0.0, 0.23, rt);
+        carrierPosIncludesPropL = true;
 
-        tmpPosR.set(
-          lerp(fallenPosR.x, doorStandPosR.x, riseEase),
-          0,
-          lerp(fallenPosR.z, doorStandPosR.z, riseEase)
-        );
+        const startRx = fallenPosR.x + propFrom.carrierR.dx;
+        const startRz = fallenPosR.z + propFrom.carrierR.dz;
+        const endRx = doorStandPosR.x + propTargets.carrierR.dx;
+        const endRz = doorStandPosR.z + propTargets.carrierR.dz;
+        tmpPosR.set(lerp(startRx, endRx, riseEase), 0, lerp(startRz, endRz, riseEase));
         yawR = lerpAngle(fallenYawR, doorStandYawR, riseEase);
         runBlendR = Math.sin(u * Math.PI) * 0.65;
         runPhaseR = rt * 24.0;
         holdIntensityR = 0;
         amusedWeightR = smoothstep(0.45, 1.0, u);
         confusedWeightR = (1 - smoothstep(0.0, 0.45, u)) * 0.45;
+        carrierPosIncludesPropR = true;
 
         if (u >= 1) {
           state.openPhase = 'doorOpen';
+          commitPropTransition();
           state.fallAmount = 0;
           state.openAngle = BOOK_OPEN_ANGLE;
         }
       } else if (state.openPhase === 'closing') {
         state.openElapsed += dt;
         const ct = state.openElapsed;
+        const closePropU = easeInOutQuad(Math.min(1, ct / 1.15));
+        lerpPropTransform(propFrom.book, propTargets.book, closePropU, propCurrent.book);
+        lerpPropTransform(propFrom.carrierL, propTargets.carrierL, closePropU, propCurrent.carrierL);
+        lerpPropTransform(propFrom.carrierR, propTargets.carrierR, closePropU, propCurrent.carrierR);
         const closeU = Math.min(1, ct / 0.72);
         const closeEase = easeInOutQuad(closeU);
         state.openAngle = lerp(BOOK_OPEN_ANGLE, 0, closeEase);
@@ -3221,6 +3430,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           runPhaseL = ct * 26.0;
         } else {
           state.openPhase = 'closed';
+          commitPropTransition();
           state.openAngle = 0;
           tmpPosL.copy(bracePosL);
           yawL = braceYawL;
@@ -3258,6 +3468,32 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         }
       }
 
+      // Apply declarative per-act prop overrides (single-stage, no second-stage trailing drift!)
+      const isSteadyNonFallen =
+        state.mode === 'holding' &&
+        (state.openPhase === 'closed' ||
+          state.openPhase === 'open' ||
+          state.openPhase === 'door' ||
+          state.openPhase === 'doorOpen');
+      if (isSteadyNonFallen) {
+        if (dt > 0 && steadyTransT < STEADY_TRANS_DUR) {
+          steadyTransT = Math.min(STEADY_TRANS_DUR, steadyTransT + dt);
+        }
+        const su = steadyTransT >= STEADY_TRANS_DUR ? 1 : easeInOutQuad(steadyTransT / STEADY_TRANS_DUR);
+        lerpPropTransform(propFrom.book, propTargets.book, su, propCurrent.book);
+        lerpPropTransform(propFrom.carrierL, propTargets.carrierL, su, propCurrent.carrierL);
+        lerpPropTransform(propFrom.carrierR, propTargets.carrierR, su, propCurrent.carrierR);
+      }
+
+      if (!carrierPosIncludesPropL) {
+        tmpPosL.x += propCurrent.carrierL.dx;
+        tmpPosL.z += propCurrent.carrierL.dz;
+      }
+      if (!carrierPosIncludesPropR) {
+        tmpPosR.x += propCurrent.carrierR.dx;
+        tmpPosR.z += propCurrent.carrierR.dz;
+      }
+
       tmpPosL.y = getTerrainHeight(tmpPosL.x, tmpPosL.z);
       tmpPosR.y = getTerrainHeight(tmpPosR.x, tmpPosR.z);
       if (state.openPhase === 'fallen' && state.rightSignProgress > 0.01) {
@@ -3268,10 +3504,29 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       const hopL = Math.abs(Math.sin(runPhaseL)) * 0.055 * runBlendL;
       const hopR = Math.abs(Math.sin(runPhaseR + 1.7)) * 0.065 * runBlendR;
 
-      carrierL.rigRoot.position.set(tmpPosL.x, tmpPosL.y - 0.015 + hopL, tmpPosL.z);
-      carrierR.rigRoot.position.set(tmpPosR.x, tmpPosR.y - 0.015 + hopR, tmpPosR.z);
-      carrierL.rigRoot.rotation.y = yawL;
-      carrierR.rigRoot.rotation.y = yawR;
+      const scaleFactorL = propCurrent.carrierL.scale;
+      const scaleFactorR = propCurrent.carrierR.scale;
+
+      carrierL.rigRoot.position.set(
+        tmpPosL.x,
+        tmpPosL.y - 0.015 + hopL + propCurrent.carrierL.dy,
+        tmpPosL.z
+      );
+      carrierR.rigRoot.position.set(
+        tmpPosR.x,
+        tmpPosR.y - 0.015 + hopR + propCurrent.carrierR.dy,
+        tmpPosR.z
+      );
+
+      baseQuatL.setFromAxisAngle(UP_AXIS, yawL);
+      propTransformToQuat(propCurrent.carrierL, deltaQuatL);
+      carrierL.rigRoot.quaternion.copy(deltaQuatL).multiply(baseQuatL);
+      carrierL.rigRoot.scale.setScalar(carrierScale * scaleFactorL);
+
+      baseQuatR.setFromAxisAngle(UP_AXIS, yawR);
+      propTransformToQuat(propCurrent.carrierR, deltaQuatR);
+      carrierR.rigRoot.quaternion.copy(deltaQuatR).multiply(baseQuatR);
+      carrierR.rigRoot.scale.setScalar(carrierScale * scaleFactorR);
 
       // Anticipation crouch before push-up + push-up thrust + lean-back settle compression
       const crouchAmt = smoothstep(0.98, 1.16, t) * (1 - smoothstep(1.18, 1.36, t));
@@ -3317,9 +3572,10 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           lerp(protestHand.rotation.y, -0.44, protestLift),
           lerp(protestHand.rotation.z, -0.40, protestLift),
         );
+        carrierL.rigRoot.updateMatrixWorld(true);
         protestHand.localToWorld(protestSign.position.copy(protestGrip));
         carrierL.rigRoot.worldToLocal(protestSign.position);
-        // Angle the face toward the audience while the handle follows the animated grip.
+        // Angle the face toward the audience while the handle follows the animated grip & group rotation.
         protestSign.rotation.set(lerp(0.80, 0.05, protestLift), 0.78 - yawL, -0.09 + sway * 0.035, 'YXZ');
         protestSign.scale.setScalar(protestLift);
         protestSign.visible = true;
@@ -3335,18 +3591,23 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
             lerp(bogostHand.rotation.y, 0.44, rLift),
             lerp(bogostHand.rotation.z, 0.40, rLift),
           );
+          carrierR.rigRoot.updateMatrixWorld(true);
           bogostHand.localToWorld(bogostSign.position.copy(bogostGrip));
           carrierR.rigRoot.worldToLocal(bogostSign.position);
           bogostSign.rotation.set(lerp(0.80, 0.05, rLift), 0.78 - yawR, 0.04 + swayR * 0.035, 'YXZ');
           bogostSign.scale.setScalar(rLift);
           bogostSign.visible = true;
+
+          const maskPop = smoothstep(0.05, 0.55, state.rightSignProgress);
+          bogostMask.scale.setScalar(Math.max(0.001, maskPop));
+          bogostMask.visible = maskPop > 0.01;
         }
       }
 
       // 2. Book Grounding & Rear-Propped Upright Kinematics
       // Smoothly emerge from behind the Game Boy (tiny scale-in hidden behind shell in first 0.14s)
       const emergeScale = lerp(0.84, 1.0, smoothstep(0.0, 0.16, t));
-      bookHolder.scale.setScalar(emergeScale);
+      bookHolder.scale.setScalar(emergeScale * propCurrent.book.scale);
 
       // While running, the book rides tilted back (-1.22 rad so front cover tilts upward-forward).
       // On arrival, its bottom edge plants solidly onto the ground, and the two grasshoppers push it
@@ -3398,9 +3659,21 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       const uprightBookY = lerp(dashBookY, bookGroundedY, plantDrop);
       const by = lerp(uprightBookY, fallenBookY, state.fallAmount);
 
-      bookHolder.position.set(bx, by, bz);
-      bookHolder.rotation.order = 'YXZ';
-      bookHolder.rotation.set(targetPitch, carryYaw, targetRoll);
+      const finalBx = bookPosIncludesProp
+        ? lerp(tmpPos.x, BOOK_TARGET_X + propTargets.book.dx, alignT) + Math.sin(carryYaw) * flatCenterOffset
+        : bx + propCurrent.book.dx;
+      const finalBz = bookPosIncludesProp
+        ? lerp(tmpPos.z, BOOK_TARGET_Z + propTargets.book.dz, alignT) + Math.cos(carryYaw) * flatCenterOffset
+        : bz + propCurrent.book.dz;
+      const bookTerrainDeltaY = getTerrainHeight(finalBx, finalBz) - getTerrainHeight(bx, bz);
+      const finalBy = by + bookTerrainDeltaY + propCurrent.book.dy;
+
+      bookHolder.position.set(finalBx, finalBy, finalBz);
+      baseBookEuler.set(targetPitch, carryYaw, targetRoll, 'YXZ');
+      baseBookQuat.setFromEuler(baseBookEuler);
+      propTransformToQuat(propCurrent.book, deltaBookQuat);
+      bookHolder.quaternion.copy(deltaBookQuat).multiply(baseBookQuat);
+      bookHolder.updateMatrixWorld(true);
 
       // 3. Update subtle 3D sweat beads popping off the tired grasshoppers' brows!
       const sweatActive = holdIntensity > 0.6;
@@ -3463,11 +3736,11 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           const pulseL = 1 + Math.sin(elapsed * 3.1) * 0.025;
           bubbleL.visible = true;
           bubbleL.position.set(
-            tmpHeadWorld.x - 0.13,
-            tmpHeadWorld.y + 0.58 + Math.sin(elapsed * 2.5) * 0.018,
-            tmpHeadWorld.z + 0.04
+            tmpHeadWorld.x - 0.13 * scaleFactorL,
+            tmpHeadWorld.y + (0.58 + Math.sin(elapsed * 2.5) * 0.018) * scaleFactorL,
+            tmpHeadWorld.z + 0.04 * scaleFactorL
           );
-          bubbleL.scale.set(0.43 * sL * pulseL, 0.376 * sL * pulseL, 1);
+          bubbleL.scale.set(0.43 * sL * pulseL * scaleFactorL, 0.376 * sL * pulseL * scaleFactorL, 1);
           bubbleMatL.rotation = Math.sin(elapsed * 1.9) * 0.075;
         } else {
           bubbleL.visible = false;
@@ -3489,11 +3762,11 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
             const squashY = 1 - Math.sin(elapsed * 18.0) * 0.055;
             const xOff = isAct7Bubble ? -0.02 : 0.08;
             bubbleR.position.set(
-              tmpHeadWorld.x + xOff + jitterX,
-              tmpHeadWorld.y + 0.58 + jitterY,
-              tmpHeadWorld.z + 0.04
+              tmpHeadWorld.x + (xOff + jitterX) * scaleFactorR,
+              tmpHeadWorld.y + (0.58 + jitterY) * scaleFactorR,
+              tmpHeadWorld.z + 0.04 * scaleFactorR
             );
-            bubbleR.scale.set(0.44 * sR * squashX, 0.385 * sR * squashY, 1);
+            bubbleR.scale.set(0.44 * sR * squashX * scaleFactorR, 0.385 * sR * squashY * scaleFactorR, 1);
             bubbleMatR.rotation = Math.sin(elapsed * 22.0) * 0.13 + Math.cos(elapsed * 37.0) * 0.05;
           } else {
             const tangleIdx = Math.floor(elapsed * 7.5) % tangleFramesR.length;
@@ -3503,11 +3776,11 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
             }
             const pulseR = 1 + Math.sin(elapsed * 3.1 + 1.4) * 0.025;
             bubbleR.position.set(
-              tmpHeadWorld.x + 0.08,
-              tmpHeadWorld.y + 0.58 + Math.sin(elapsed * 2.5 + 1.4) * 0.018,
-              tmpHeadWorld.z + 0.04
+              tmpHeadWorld.x + 0.08 * scaleFactorR,
+              tmpHeadWorld.y + (0.58 + Math.sin(elapsed * 2.5 + 1.4) * 0.018) * scaleFactorR,
+              tmpHeadWorld.z + 0.04 * scaleFactorR
             );
-            bubbleR.scale.set(0.43 * sR * pulseR, 0.376 * sR * pulseR, 1);
+            bubbleR.scale.set(0.43 * sR * pulseR * scaleFactorR, 0.376 * sR * pulseR * scaleFactorR, 1);
             bubbleMatR.rotation = Math.sin(elapsed * 1.9 + 1.4) * 0.075;
           }
         } else {
@@ -3551,15 +3824,16 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       const perpZ = -tmpTan.x;
       const runBlend = smoothstep(0.16, 0.40, t);
 
+      const exitW = 1 - runBlend;
       tmpPosL.set(
-        lerp(bracePosL.x, tmpPos.x - perpX * 0.44, runBlend),
+        lerp(bracePosL.x + propCurrent.carrierL.dx, tmpPos.x - perpX * 0.44, runBlend),
         0,
-        lerp(bracePosL.z, tmpPos.z - perpZ * 0.44, runBlend)
+        lerp(bracePosL.z + propCurrent.carrierL.dz, tmpPos.z - perpZ * 0.44, runBlend)
       );
       tmpPosR.set(
-        lerp(bracePosR.x, tmpPos.x + perpX * 0.44, runBlend),
+        lerp(bracePosR.x + propCurrent.carrierR.dx, tmpPos.x + perpX * 0.44, runBlend),
         0,
-        lerp(bracePosR.z, tmpPos.z + perpZ * 0.44, runBlend)
+        lerp(bracePosR.z + propCurrent.carrierR.dz, tmpPos.z + perpZ * 0.44, runBlend)
       );
       tmpPosL.y = getTerrainHeight(tmpPosL.x, tmpPosL.z);
       tmpPosR.y = getTerrainHeight(tmpPosR.x, tmpPosR.z);
@@ -3571,10 +3845,19 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       const hopL = Math.abs(Math.sin(runPhase)) * 0.06 * runBlend;
       const hopR = Math.abs(Math.sin(runPhase + 1.7)) * 0.06 * runBlend;
 
-      carrierL.rigRoot.position.set(tmpPosL.x, tmpPosL.y - 0.015 + hopL, tmpPosL.z);
-      carrierR.rigRoot.position.set(tmpPosR.x, tmpPosR.y - 0.015 + hopR, tmpPosR.z);
-      carrierL.rigRoot.rotation.y = lerpAngle(braceYawL, retreatYaw, runBlend);
-      carrierR.rigRoot.rotation.y = lerpAngle(braceYawR, retreatYaw, runBlend);
+      carrierL.rigRoot.position.set(tmpPosL.x, tmpPosL.y - 0.015 + hopL + propCurrent.carrierL.dy * exitW, tmpPosL.z);
+      carrierR.rigRoot.position.set(tmpPosR.x, tmpPosR.y - 0.015 + hopR + propCurrent.carrierR.dy * exitW, tmpPosR.z);
+      baseQuatL.setFromAxisAngle(UP_AXIS, lerpAngle(braceYawL, retreatYaw, runBlend));
+      propTransformToQuat(propCurrent.carrierL, deltaQuatL);
+      deltaQuatL.slerp(IDENTITY_QUAT, runBlend);
+      carrierL.rigRoot.quaternion.copy(deltaQuatL).multiply(baseQuatL);
+      carrierL.rigRoot.scale.setScalar(carrierScale * lerp(1, propCurrent.carrierL.scale, exitW));
+
+      baseQuatR.setFromAxisAngle(UP_AXIS, lerpAngle(braceYawR, retreatYaw, runBlend));
+      propTransformToQuat(propCurrent.carrierR, deltaQuatR);
+      deltaQuatR.slerp(IDENTITY_QUAT, runBlend);
+      carrierR.rigRoot.quaternion.copy(deltaQuatR).multiply(baseQuatR);
+      carrierR.rigRoot.scale.setScalar(carrierScale * lerp(1, propCurrent.carrierR.scale, exitW));
 
       poseCarrier(carrierL, {
         side: -1,
@@ -3600,18 +3883,21 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       });
 
       const hideScale = lerp(1.0, 0.82, smoothstep(0.72, 0.88, t));
-      bookHolder.scale.setScalar(hideScale);
+      bookHolder.scale.setScalar(hideScale * lerp(1, propCurrent.book.scale, exitW));
 
       const carryYaw = lerpAngle(BOOK_TARGET_YAW, retreatYaw, smoothstep(0.20, 0.55, t));
       const flatCenterOffset = lerp(0.0, 0.92, lowerEase);
-      const bx = lerp(BOOK_TARGET_X, tmpPos.x, runBlend) + Math.sin(carryYaw) * flatCenterOffset;
-      const bz = lerp(BOOK_TARGET_Z, tmpPos.z, runBlend) + Math.cos(carryYaw) * flatCenterOffset;
+      const bx = lerp(BOOK_TARGET_X + propCurrent.book.dx, tmpPos.x, runBlend) + Math.sin(carryYaw) * flatCenterOffset;
+      const bz = lerp(BOOK_TARGET_Z + propCurrent.book.dz, tmpPos.z, runBlend) + Math.cos(carryYaw) * flatCenterOffset;
       const groundY = getTerrainHeight(tmpPos.x, tmpPos.z);
-      const by = lerp(bookGroundedY, groundY + 0.42 + (hopL + hopR) * 0.5, lowerEase);
+      const by = lerp(bookGroundedY + propCurrent.book.dy, groundY + 0.42 + (hopL + hopR) * 0.5, lowerEase);
 
       bookHolder.position.set(bx, by, bz);
-      bookHolder.rotation.order = 'YXZ';
-      bookHolder.rotation.set(lerp(BOOK_REST_PITCH, -1.22, lowerEase), carryYaw, 0);
+      baseBookEuler.set(lerp(BOOK_REST_PITCH, -1.22, lowerEase), carryYaw, 0, 'YXZ');
+      baseBookQuat.setFromEuler(baseBookEuler);
+      propTransformToQuat(propCurrent.book, deltaBookQuat);
+      deltaBookQuat.slerp(IDENTITY_QUAT, runBlend);
+      bookHolder.quaternion.copy(deltaBookQuat).multiply(baseBookQuat);
 
       const pushFade = (1 - smoothstep(0.68, 0.88, t)) * 0.78;
       state.grassPushL.set(tmpPosL.x, tmpPosL.y, tmpPosL.z, pushFade);
@@ -3641,9 +3927,17 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   return {
     group: root,
     bookGroup: bookHolder,
+    carrierLGroup: carrierL.rigRoot,
+    carrierRGroup: carrierR.rigRoot,
     grassPushL: state.grassPushL,
     grassPushR: state.grassPushR,
     setMode,
+    setProps,
+    getProps: () => ({
+      book: { ...propTargets.book },
+      carrierL: { ...propTargets.carrierL },
+      carrierR: { ...propTargets.carrierR },
+    }),
     setTargetAct,
     activate,
     deactivate,

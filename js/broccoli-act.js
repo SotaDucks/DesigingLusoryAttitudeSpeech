@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  copyPropTransform,
+  createIdentityPropTransform,
+  lerpPropTransform,
+  markPropGroup,
+  normalizePropTransform,
+  propTransformToQuat,
+} from './prop-transforms.js';
 import { lerp, smoothstep } from './utils.js';
 
 // Target landing coordinates in book-local space on the right open page:
@@ -249,6 +257,7 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
   //   root -> broccoliHolder (world pos & orientation) -> squashGroup (impact squash/stretch) -> modelPivot (normalized scale & base pivot) -> model
   const broccoliHolder = new THREE.Group();
   broccoliHolder.name = 'BroccoliTransformHolder';
+  markPropGroup(broccoliHolder, 'broccoli');
   root.add(broccoliHolder);
 
   const squashGroup = new THREE.Group();
@@ -315,7 +324,24 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
   const tmpFlyQuat = new THREE.Quaternion();
   const tmpExitQuat = new THREE.Quaternion();
   const tmpEuler = new THREE.Euler();
+  const propTarget = createIdentityPropTransform();
+  const propFrom = createIdentityPropTransform();
+  const propCurrent = createIdentityPropTransform();
+  const propDeltaQuat = new THREE.Quaternion();
+  const STAND_TRANS_DUR = 0.56;
+  let standTransT = STAND_TRANS_DUR;
   let lastElapsed = 0;
+
+  function getAdjustedPageAnchor(outPos, outQuat, tx) {
+    bookAct.getPageAnchorWorld(LAND_LOCAL_X, LAND_LOCAL_Y, outPos, outQuat);
+    outPos.x += tx.dx;
+    outPos.y += tx.dy;
+    outPos.z += tx.dz;
+    if (outQuat) {
+      propTransformToQuat(tx, propDeltaQuat);
+      outQuat.premultiply(propDeltaQuat);
+    }
+  }
 
   /**
    * Computes the incoming curved trajectory from completely outside the top-right edge
@@ -328,8 +354,8 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
     tmpCamUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
     tmpCamFwd.setFromMatrixColumn(camera.matrixWorld, 2).negate().normalize();
 
-    // Exact impact point & surface orientation on the upright open book page
-    bookAct.getPageAnchorWorld(LAND_LOCAL_X, LAND_LOCAL_Y, state.p3, state.impactQuat);
+    // Exact impact point & surface orientation on the upright open book page (including user prop overrides)
+    getAdjustedPageAnchor(state.p3, state.impactQuat, propTarget);
     tmpPageNormal.set(0, 1, 0).applyQuaternion(state.impactQuat).normalize();
 
     // P0: Spawn well outside the upper-right edge of the camera frustum so entry is 100% off-screen!
@@ -415,9 +441,13 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
     state.t = 2.0;
     state.impactFired = true;
 
-    bookAct.getPageAnchorWorld(LAND_LOCAL_X, LAND_LOCAL_Y, tmpAnchorPos, tmpAnchorQuat);
+    copyPropTransform(propFrom, propTarget);
+    copyPropTransform(propCurrent, propTarget);
+    standTransT = STAND_TRANS_DUR;
+    getAdjustedPageAnchor(tmpAnchorPos, tmpAnchorQuat, propCurrent);
     broccoliHolder.position.copy(tmpAnchorPos);
     broccoliHolder.quaternion.copy(tmpAnchorQuat);
+    broccoliHolder.scale.setScalar(propCurrent.scale);
 
     if (swagAction) {
       swagAction.enabled = true;
@@ -428,7 +458,41 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
     update(0, lastElapsed);
   }
 
-  function setMode(mode, { instant = false } = {}) {
+  function setPropTransform(rawTx, { instant = false } = {}) {
+    const nextTx = normalizePropTransform(rawTx);
+    if (instant) {
+      copyPropTransform(propTarget, nextTx);
+      copyPropTransform(propFrom, nextTx);
+      copyPropTransform(propCurrent, nextTx);
+      standTransT = STAND_TRANS_DUR;
+      if (state.phase === 'standing' || state.phase === 'knockdown') {
+        getAdjustedPageAnchor(tmpAnchorPos, tmpAnchorQuat, propCurrent);
+        broccoliHolder.position.copy(tmpAnchorPos);
+        broccoliHolder.quaternion.copy(tmpAnchorQuat);
+        broccoliHolder.scale.setScalar(propCurrent.scale);
+        broccoliHolder.updateMatrixWorld(true);
+      }
+    } else {
+      copyPropTransform(propFrom, propCurrent);
+      copyPropTransform(propTarget, nextTx);
+      standTransT = 0;
+    }
+  }
+
+  function setMode(mode, { instant = false, props } = {}) {
+    if (props !== undefined) {
+      const nextTx = normalizePropTransform(props);
+      if (instant) {
+        copyPropTransform(propTarget, nextTx);
+        copyPropTransform(propFrom, nextTx);
+        copyPropTransform(propCurrent, nextTx);
+        standTransT = STAND_TRANS_DUR;
+      } else {
+        copyPropTransform(propFrom, propCurrent);
+        copyPropTransform(propTarget, nextTx);
+        standTransT = 0;
+      }
+    }
     if (instant) {
       snapToMode(mode);
       return;
@@ -443,14 +507,18 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
       squashGroup.scale.set(1, 1, 1);
       squashGroup.position.set(0, 0, 0);
 
-      // Returning from Act 10 -> Act 9 while book is already fallen: hop back in from the right!
+      // Returning from Act 10 -> Act 9 while book is already fallen: hop back in directly to target pose!
       if (bookAct.isFallen()) {
         camera.updateMatrixWorld(true);
         tmpCamRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
-        bookAct.getPageAnchorWorld(LAND_LOCAL_X, LAND_LOCAL_Y, tmpAnchorPos, tmpAnchorQuat);
+        copyPropTransform(propFrom, propTarget);
+        copyPropTransform(propCurrent, propTarget);
+        standTransT = STAND_TRANS_DUR;
+        getAdjustedPageAnchor(tmpAnchorPos, tmpAnchorQuat, propTarget);
         state.exitStartPos.copy(tmpAnchorPos).addScaledVector(tmpCamRight, 5.2);
         state.exitEndPos.copy(tmpAnchorPos);
         state.exitStartQuat.copy(tmpAnchorQuat);
+        broccoliHolder.scale.setScalar(propCurrent.scale);
         root.visible = true;
         state.phase = 'hoppingInRight';
         state.t = 0;
@@ -464,6 +532,10 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
       }
 
       // Ensure book transforms reflect current upright state before capturing impact curve
+      copyPropTransform(propFrom, propTarget);
+      copyPropTransform(propCurrent, propTarget);
+      standTransT = STAND_TRANS_DUR;
+      broccoliHolder.scale.setScalar(propCurrent.scale);
       computeIncomingCurve();
 
       root.visible = true;
@@ -561,7 +633,7 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
         if (!state.impactFired) {
           state.impactFired = true;
           bookAct.triggerImpactKnockdown();
-          bookAct.getPageAnchorWorld(LAND_LOCAL_X, LAND_LOCAL_Y, tmpAnchorPos, tmpAnchorQuat);
+          getAdjustedPageAnchor(tmpAnchorPos, tmpAnchorQuat, propCurrent);
           impactPuffs.trigger(tmpAnchorPos, tmpAnchorQuat);
           onImpact?.();
         }
@@ -574,10 +646,11 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
       const kt = state.t;
 
       // Ride coupled to the toppling book page surface so the broccoli's base stays firmly planted
-      // as the book swings backward from upright -> flat on the meadow grass!
-      bookAct.getPageAnchorWorld(LAND_LOCAL_X, LAND_LOCAL_Y, tmpAnchorPos, tmpAnchorQuat);
+      // directly into its exact saved Act 7 pose in ONE single continuous motion!
+      getAdjustedPageAnchor(tmpAnchorPos, tmpAnchorQuat, propCurrent);
       broccoliHolder.position.copy(tmpAnchorPos);
       broccoliHolder.quaternion.copy(tmpAnchorQuat);
+      broccoliHolder.scale.setScalar(propCurrent.scale);
 
       // Juicy elastic impact squash on initial hit + gentle secondary settle squash when book hits turf (~0.44s)
       const hitDecay = Math.exp(-kt * 7.5);
@@ -605,10 +678,18 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
     if (state.phase === 'standing') {
       state.t += dt;
 
-      // Stay anchored 100% flush to the fallen open book page surface
-      bookAct.getPageAnchorWorld(LAND_LOCAL_X, LAND_LOCAL_Y, tmpAnchorPos, tmpAnchorQuat);
+      if (dt > 0 && standTransT < STAND_TRANS_DUR) {
+        standTransT = Math.min(STAND_TRANS_DUR, standTransT + dt);
+      }
+      const su = standTransT >= STAND_TRANS_DUR ? 1 : (standTransT / STAND_TRANS_DUR);
+      const easeSu = su < 0.5 ? 2 * su * su : 1 - Math.pow(-2 * su + 2, 2) / 2;
+      lerpPropTransform(propFrom, propTarget, easeSu, propCurrent);
+
+      // Stay anchored 100% flush to the fallen open book page surface (plus user prop overrides)
+      getAdjustedPageAnchor(tmpAnchorPos, tmpAnchorQuat, propCurrent);
       broccoliHolder.position.copy(tmpAnchorPos);
       broccoliHolder.quaternion.copy(tmpAnchorQuat);
+      broccoliHolder.scale.setScalar(propCurrent.scale);
 
       // Playful click-poke bounce (or clean 1,1,1 scale at rest)
       if (state.pokeBounce > 0.001) {
@@ -668,12 +749,13 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
       const u = Math.min(1, state.t / HOP_DUR);
       const ease = u * u * (3 - 2 * u);
 
-      bookAct.getPageAnchorWorld(LAND_LOCAL_X, LAND_LOCAL_Y, tmpAnchorPos, tmpAnchorQuat);
+      getAdjustedPageAnchor(tmpAnchorPos, tmpAnchorQuat, propCurrent);
       tmpPos.lerpVectors(state.exitStartPos, tmpAnchorPos, ease);
       const hopArc = Math.abs(Math.sin(u * Math.PI * 2.0));
       tmpPos.y += hopArc * 0.72;
       broccoliHolder.position.copy(tmpPos);
       broccoliHolder.quaternion.copy(tmpAnchorQuat);
+      broccoliHolder.scale.setScalar(propCurrent.scale);
 
       const sy = 1 + (hopArc * 0.12 - (1 - hopArc) * 0.08);
       const sxz = 1 / Math.sqrt(Math.max(0.65, sy));
@@ -721,6 +803,8 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
     group: root,
     broccoliHolder,
     setMode,
+    setPropTransform,
+    getPropTransform: () => ({ ...propTarget }),
     triggerPokeBounce,
     isActive: () => state.phase !== 'hidden',
     hasLanded: () => state.phase === 'standing' || (state.phase === 'knockdown' && state.t >= 0.44),

@@ -311,6 +311,13 @@ export function createTuningPanel({
   onSave,
   onRoamChange,
   onSelectAct,
+  onSelectProp = () => {},
+  onPropModeChange = () => {},
+  onPropTransformChange = () => {},
+  onResetProp = () => {},
+  onResetAllProps = () => {},
+  onCopyPropToNextAct = () => {},
+  onUndoProp = () => {},
 }) {
   let currentActId = String(initialActId);
   let currentActLabel = initialActLabel;
@@ -414,6 +421,133 @@ export function createTuningPanel({
   let roamBtn = null;
   let roamResetBtn = null;
   let roamCoordsEl = null;
+
+  // === Top Section: 3D Prop Grouping & Unity Gizmo Studio ===
+  const propDetails = document.createElement('details');
+  propDetails.className = 'tuning-section prop-studio-section';
+  propDetails.open = true;
+  propDetails.innerHTML = `
+    <summary class="tuning-section-header">
+      <span class="tuning-section-title">3D 物体微调</span>
+      <span class="tuning-section-sub">Prop Studio · W/E/R</span>
+    </summary>
+    <div class="tuning-controls prop-studio-controls">
+      <div class="prop-studio-hint">打开 <kbd>S</kbd> 时点击画面选中物体组 · 选中后可按 <kbd>S</kbd> 隐藏菜单全局微调</div>
+      <div class="prop-group-list" data-prop-group-list role="group" aria-label="当前幕 3D 物体组"></div>
+      <div class="prop-mode-row" data-prop-mode-row>
+        <button type="button" class="prop-mode-btn is-active" data-prop-mode="translate"><kbd>W</kbd> 平移</button>
+        <button type="button" class="prop-mode-btn" data-prop-mode="rotate"><kbd>E</kbd> 旋转</button>
+        <button type="button" class="prop-mode-btn" data-prop-mode="scale"><kbd>R</kbd> 等比缩放</button>
+      </div>
+      <div class="prop-inspector" data-prop-inspector hidden>
+        <div class="prop-inspector-sliders" data-prop-sliders></div>
+        <div class="prop-inspector-actions">
+          <button type="button" class="tuning-btn" data-prop-action="reset-one">重置此组</button>
+          <button type="button" class="tuning-btn" data-prop-action="copy-next" title="将此物体组的微调复制到下一幕">同步下一幕</button>
+          <button type="button" class="tuning-btn" data-prop-action="deselect">取消选中</button>
+        </div>
+      </div>
+      <div class="prop-footer-actions" data-prop-footer hidden>
+        <button type="button" class="tuning-btn prop-reset-all-btn" data-prop-action="reset-all">重置本幕全部 3D 物体</button>
+      </div>
+    </div>
+  `;
+  body.appendChild(propDetails);
+
+  const propGroupListEl = propDetails.querySelector('[data-prop-group-list]');
+  const propModeButtons = Array.from(propDetails.querySelectorAll('[data-prop-mode]'));
+  const propInspectorEl = propDetails.querySelector('[data-prop-inspector]');
+  const propSlidersEl = propDetails.querySelector('[data-prop-sliders]');
+  const propFooterEl = propDetails.querySelector('[data-prop-footer]');
+  const propCopyNextBtn = propDetails.querySelector('[data-prop-action="copy-next"]');
+
+  const RAD_TO_DEG = 180 / Math.PI;
+  const DEG_TO_RAD = Math.PI / 180;
+  const PROP_SLIDER_DEFS = [
+    { key: 'dx', label: '位置 X', axisClass: 'axis-x', min: -8, max: 8, step: 0.02, def: 0, fmt: v => v.toFixed(2) },
+    { key: 'dy', label: '位置 Y', axisClass: 'axis-y', min: -3, max: 5, step: 0.02, def: 0, fmt: v => v.toFixed(2) },
+    { key: 'dz', label: '位置 Z', axisClass: 'axis-z', min: -8, max: 8, step: 0.02, def: 0, fmt: v => v.toFixed(2) },
+    { key: 'rx', label: '旋转 X', axisClass: 'axis-x', min: -180, max: 180, step: 1, def: 0, deg: true, fmt: v => `${Math.round(v)}°` },
+    { key: 'ry', label: '旋转 Y', axisClass: 'axis-y', min: -180, max: 180, step: 1, def: 0, deg: true, fmt: v => `${Math.round(v)}°` },
+    { key: 'rz', label: '旋转 Z', axisClass: 'axis-z', min: -180, max: 180, step: 1, def: 0, deg: true, fmt: v => `${Math.round(v)}°` },
+    { key: 'scale', label: '等比缩放', axisClass: 'axis-u', min: 0.25, max: 3.0, step: 0.01, def: 1, fmt: v => `${v.toFixed(2)}×` },
+  ];
+
+  let propStudioState = {
+    groups: [],
+    selectedId: null,
+    mode: 'translate',
+    transform: null,
+    hasNextAct: false,
+    canUndo: false,
+    canRedo: false,
+  };
+
+  const propSliderInputs = new Map();
+  for (const def of PROP_SLIDER_DEFS) {
+    const row = document.createElement('div');
+    row.className = 'tuning-row tuning-row-range prop-slider-row';
+    const top = document.createElement('div');
+    top.className = 'tuning-row-top';
+    const labelEl = document.createElement('label');
+    labelEl.className = `tuning-label ${def.axisClass}`;
+    labelEl.htmlFor = `prop-ctrl-${def.key}`;
+    labelEl.textContent = def.label;
+    labelEl.title = '双击恢复默认';
+    labelEl.addEventListener('dblclick', () => {
+      if (!propStudioState.selectedId || !propStudioState.transform) return;
+      const next = { ...propStudioState.transform, [def.key]: def.def };
+      onPropTransformChange(propStudioState.selectedId, next);
+    });
+    const valEl = document.createElement('span');
+    valEl.className = 'tuning-value';
+    top.append(labelEl, valEl);
+
+    const input = document.createElement('input');
+    input.id = labelEl.htmlFor;
+    input.type = 'range';
+    input.className = 'tuning-range';
+    input.min = String(def.min);
+    input.max = String(def.max);
+    input.step = String(def.step);
+    input.addEventListener('input', () => {
+      if (!propStudioState.selectedId || !propStudioState.transform) return;
+      const raw = parseFloat(input.value);
+      const stored = def.deg ? raw * DEG_TO_RAD : raw;
+      valEl.textContent = def.fmt(raw);
+      const next = { ...propStudioState.transform, [def.key]: stored };
+      onPropTransformChange(propStudioState.selectedId, next);
+    });
+
+    row.append(top, input);
+    propSlidersEl.appendChild(row);
+    propSliderInputs.set(def.key, { def, input, valEl });
+  }
+
+  for (const btn of propModeButtons) {
+    btn.addEventListener('click', () => {
+      onPropModeChange(btn.dataset.propMode);
+      btn.blur();
+    });
+  }
+  propDetails.querySelector('[data-prop-action="reset-one"]')?.addEventListener('click', () => {
+    if (propStudioState.selectedId) onResetProp(propStudioState.selectedId);
+  });
+  propCopyNextBtn?.addEventListener('click', () => {
+    if (!propStudioState.selectedId) return;
+    onCopyPropToNextAct(propStudioState.selectedId);
+    const prev = propCopyNextBtn.textContent;
+    propCopyNextBtn.textContent = '已同步';
+    setTimeout(() => {
+      propCopyNextBtn.textContent = prev;
+    }, 1100);
+  });
+  propDetails.querySelector('[data-prop-action="deselect"]')?.addEventListener('click', () => {
+    onSelectProp(null);
+  });
+  propDetails.querySelector('[data-prop-action="reset-all"]')?.addEventListener('click', () => {
+    onResetAllProps();
+  });
 
   for (const sec of SECTIONS) {
     const details = document.createElement('details');
@@ -576,6 +710,123 @@ export function createTuningPanel({
   roamHud.querySelector('[data-action="roam-done"]')?.addEventListener('click', () => setRoaming(false));
   document.body.appendChild(roamHud);
 
+  // Floating bottom HUD while a 3D prop group is selected (stays visible even when S drawer is hidden!)
+  const propHud = document.createElement('div');
+  propHud.className = 'prop-edit-hud';
+  propHud.setAttribute('role', 'status');
+  propHud.setAttribute('aria-live', 'polite');
+  propHud.hidden = true;
+  propHud.innerHTML = `
+    <span class="prop-hud-dot" aria-hidden="true"></span>
+    <span class="prop-hud-name" data-prop-hud-name></span>
+    <span class="act-badge" data-prop-hud-act>${currentActLabel}</span>
+    <span class="prop-hud-modes" role="group" aria-label="编辑模式">
+      <button type="button" class="prop-hud-mode-btn" data-prop-hud-mode="translate"><kbd>W</kbd> 平移</button>
+      <button type="button" class="prop-hud-mode-btn" data-prop-hud-mode="rotate"><kbd>E</kbd> 旋转</button>
+      <button type="button" class="prop-hud-mode-btn" data-prop-hud-mode="scale"><kbd>R</kbd> 缩放</button>
+    </span>
+    <span class="prop-hud-coords" data-prop-hud-coords></span>
+    <button type="button" class="tuning-btn" data-prop-hud-action="undo" title="撤回上一步 (Ctrl+Z)" disabled>撤回</button>
+    <button type="button" class="tuning-btn" data-prop-hud-action="reset">归零</button>
+    <button type="button" class="tuning-btn prop-hud-done" data-prop-hud-action="done">完成 (Esc)</button>
+  `;
+  propHud.addEventListener('pointerdown', (e) => e.stopPropagation());
+  const propHudNameEl = propHud.querySelector('[data-prop-hud-name]');
+  const propHudActEl = propHud.querySelector('[data-prop-hud-act]');
+  const propHudCoordsEl = propHud.querySelector('[data-prop-hud-coords]');
+  const propHudUndoBtn = propHud.querySelector('[data-prop-hud-action="undo"]');
+  const propHudModeButtons = Array.from(propHud.querySelectorAll('[data-prop-hud-mode]'));
+  for (const btn of propHudModeButtons) {
+    btn.addEventListener('click', () => {
+      onPropModeChange(btn.dataset.propHudMode);
+      btn.blur();
+    });
+  }
+  propHudUndoBtn?.addEventListener('click', () => {
+    onUndoProp();
+    propHudUndoBtn.blur();
+  });
+  propHud.querySelector('[data-prop-hud-action="reset"]')?.addEventListener('click', () => {
+    if (propStudioState.selectedId) onResetProp(propStudioState.selectedId);
+  });
+  propHud.querySelector('[data-prop-hud-action="done"]')?.addEventListener('click', () => {
+    onSelectProp(null);
+  });
+  document.body.appendChild(propHud);
+
+  let lastPropChipSignature = '';
+  function syncPropStudioUi() {
+    const { groups, selectedId, mode, transform, hasNextAct } = propStudioState;
+    let anyModified = false;
+    let selectedGroup = null;
+    for (const g of groups) {
+      if (g.modified) anyModified = true;
+      if (g.id === selectedId) selectedGroup = g;
+    }
+
+    const chipSig = `${selectedId || ''}|${groups.map(g => `${g.id}:${g.label}:${g.modified ? 1 : 0}`).join(',')}`;
+    if (chipSig !== lastPropChipSignature) {
+      lastPropChipSignature = chipSig;
+      propGroupListEl.innerHTML = '';
+      for (const g of groups) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'prop-group-chip';
+        if (g.id === selectedId) btn.classList.add('is-active');
+        if (g.modified) btn.classList.add('is-modified');
+        btn.textContent = g.label;
+        btn.title = g.id === selectedId ? '点击取消选中' : `选中「${g.label}」`;
+        btn.addEventListener('click', () => {
+          onSelectProp(g.id === selectedId ? null : g.id);
+          btn.blur();
+        });
+        propGroupListEl.appendChild(btn);
+      }
+    }
+
+    for (const btn of propModeButtons) {
+      btn.classList.toggle('is-active', btn.dataset.propMode === mode);
+    }
+    for (const btn of propHudModeButtons) {
+      btn.classList.toggle('is-active', btn.dataset.propHudMode === mode);
+    }
+
+    const hasSelection = Boolean(selectedId && selectedGroup && transform);
+    propInspectorEl.hidden = !hasSelection;
+    propFooterEl.hidden = !anyModified;
+    if (propCopyNextBtn) propCopyNextBtn.disabled = !hasNextAct;
+    if (propHudUndoBtn) propHudUndoBtn.disabled = !propStudioState.canUndo;
+
+    if (hasSelection) {
+      for (const [key, rec] of propSliderInputs.entries()) {
+        const raw = transform[key] ?? rec.def.def;
+        const displayVal = rec.def.deg ? raw * RAD_TO_DEG : raw;
+        rec.input.value = String(displayVal);
+        rec.valEl.textContent = rec.def.fmt(displayVal);
+      }
+      if (propHudNameEl) propHudNameEl.textContent = selectedGroup.label;
+      if (propHudActEl) propHudActEl.textContent = currentActLabel;
+      if (propHudCoordsEl) {
+        if (mode === 'translate') {
+          propHudCoordsEl.textContent = `X ${transform.dx.toFixed(2)} · Y ${transform.dy.toFixed(2)} · Z ${transform.dz.toFixed(2)}`;
+        } else if (mode === 'rotate') {
+          propHudCoordsEl.textContent = `X ${Math.round(transform.rx * RAD_TO_DEG)}° · Y ${Math.round(transform.ry * RAD_TO_DEG)}° · Z ${Math.round(transform.rz * RAD_TO_DEG)}°`;
+        } else {
+          propHudCoordsEl.textContent = `等比缩放 ${transform.scale.toFixed(2)}×`;
+        }
+      }
+    }
+
+    const showPropHud = hasSelection && !isRoaming;
+    propHud.hidden = !showPropHud;
+    document.body.classList.toggle('is-editing-prop', showPropHud);
+  }
+
+  function setPropStudioState(nextState) {
+    propStudioState = { ...propStudioState, ...nextState };
+    syncPropStudioUi();
+  }
+
   function formatOffsetCoords() {
     const fx = Number(state.cameraOffsetX || 0).toFixed(2);
     const fy = Number(state.cameraOffsetY || 0).toFixed(2);
@@ -597,6 +848,7 @@ export function createTuningPanel({
     if (roamHudActBadge) roamHudActBadge.textContent = currentActLabel;
     roamHud.hidden = !isRoaming;
     document.body.classList.toggle('is-camera-roaming', isRoaming);
+    syncPropStudioUi();
   }
 
   function setRoaming(next) {
@@ -717,6 +969,7 @@ export function createTuningPanel({
     panel.inert = !isOpen;
     panel.classList.toggle('is-open', isOpen);
     panel.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
+    document.body.classList.toggle('is-tuning-open', isOpen);
   }
 
   function toggle() {
@@ -757,6 +1010,7 @@ export function createTuningPanel({
     isRoaming: () => isRoaming,
     setRoaming,
     setCameraOffset,
+    setPropStudioState,
     get: () => ({ ...state }),
     getActId: () => currentActId,
     setActParams,

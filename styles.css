@@ -1087,3 +1087,261 @@ body.is-manipulating-text {
     transition: none;
   }
 }
+
+/* === 3D Prop Studio (S Drawer) & Floating Unity Transform HUD === */
+body.is-tuning-open .cover-overlay,
+body.is-tuning-open .cover-overlay .editable-text-box,
+body.is-editing-prop .cover-overlay,
+body.is-editing-prop .cover-overlay .editable-text-box {
+  pointer-events: none !important;
+}
+
+.prop-studio-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.prop-studio-hint {
+  font-size: 0.65rem;
+  line-height: 1.45;
+  color: rgba(212, 228, 220, 0.7);
+}
+
+.prop-studio-hint kbd,
+.prop-mode-btn kbd,
+.prop-hud-mode-btn kbd {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.64rem;
+  line-height: 1.4;
+}
+
+.prop-group-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.prop-group-chip {
+  position: relative;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dceae2;
+  font-family: var(--sans-ui);
+  font-size: 0.7rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.prop-group-chip:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(182, 234, 148, 0.5);
+  color: #ffffff;
+}
+
+.prop-group-chip.is-modified::after {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 5px;
+  vertical-align: middle;
+  border-radius: 50%;
+  background: #a4ea94;
+}
+
+.prop-group-chip.is-active {
+  background: #b8e89b;
+  border-color: #d6f7be;
+  color: #14241c;
+  font-weight: 600;
+}
+
+.prop-group-chip.is-active.is-modified::after {
+  background: #1a472a;
+}
+
+.prop-mode-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.prop-mode-btn {
+  padding: 5px 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.05);
+  color: #d4e4dc;
+  font-family: var(--sans-ui);
+  font-size: 0.68rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.prop-mode-btn:hover {
+  background: rgba(255, 255, 255, 0.13);
+  color: #ffffff;
+}
+
+.prop-mode-btn.is-active {
+  background: rgba(164, 234, 148, 0.24);
+  border-color: rgba(182, 234, 148, 0.78);
+  color: #f3fff0;
+  font-weight: 600;
+}
+
+.prop-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.prop-inspector[hidden],
+.prop-footer-actions[hidden] {
+  display: none !important;
+}
+
+.prop-inspector-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.prop-slider-row .tuning-label.axis-x {
+  color: #ff7a72;
+}
+
+.prop-slider-row .tuning-label.axis-y {
+  color: #79e58c;
+}
+
+.prop-slider-row .tuning-label.axis-z {
+  color: #77b7ff;
+}
+
+.prop-slider-row .tuning-label.axis-u {
+  color: #f2f5f8;
+}
+
+.prop-inspector-actions {
+  display: flex;
+  gap: 5px;
+}
+
+.prop-inspector-actions .tuning-btn {
+  flex: 1;
+  padding: 5px 6px;
+  font-size: 0.68rem;
+}
+
+.prop-inspector-actions .tuning-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.prop-footer-actions {
+  padding-top: 4px;
+}
+
+.prop-reset-all-btn {
+  width: 100%;
+  font-size: 0.69rem;
+}
+
+.prop-edit-hud {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 44;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 12px 7px 13px;
+  border-radius: 999px;
+  background: rgba(16, 24, 23, 0.88);
+  backdrop-filter: blur(16px) saturate(1.25);
+  -webkit-backdrop-filter: blur(16px) saturate(1.25);
+  border: 1px solid rgba(164, 234, 148, 0.36);
+  box-shadow: 0 14px 36px rgba(6, 14, 12, 0.45);
+  color: #eef6f1;
+  font-size: 0.73rem;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.prop-edit-hud[hidden] {
+  display: none !important;
+}
+
+.prop-hud-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffea56;
+  box-shadow: 0 0 10px rgba(255, 234, 86, 0.85);
+}
+
+.prop-hud-name {
+  font-weight: 600;
+}
+
+.prop-hud-modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.prop-hud-mode-btn {
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #d6e6de;
+  font-family: var(--sans-ui);
+  font-size: 0.68rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.prop-hud-mode-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+}
+
+.prop-hud-mode-btn.is-active {
+  background: #b8e89b;
+  border-color: #d6f7be;
+  color: #14241c;
+  font-weight: 600;
+}
+
+.prop-hud-mode-btn.is-active kbd {
+  background: rgba(20, 36, 28, 0.16);
+  border-color: rgba(20, 36, 28, 0.28);
+  color: #14241c;
+}
+
+.prop-hud-coords {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.68rem;
+  color: rgba(214, 234, 222, 0.85);
+}
+
+.prop-hud-done {
+  background: rgba(164, 234, 148, 0.22);
+  border-color: rgba(182, 234, 148, 0.52);
+  color: #efffeb;
+}

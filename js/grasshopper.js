@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import {
+  copyPropTransform,
+  createIdentityPropTransform,
+  dampPropTransform,
+  markPropGroup,
+  normalizePropTransform,
+  propTransformToQuat,
+} from './prop-transforms.js';
 import { damp, getTerrainHeight } from './utils.js';
 
 /**
@@ -483,6 +491,33 @@ export async function loadGrasshopper(gameboy, sunDirection, existingAssets = nu
   rigRoot.rotation.y = facingYaw;
   rigRoot.updateMatrixWorld(true);
 
+  markPropGroup(rigRoot, 'playerGrasshopper');
+  const basePosX = ghWorldPos.x;
+  const basePosZ = ghWorldPos.z;
+  const baseQuat = rigRoot.quaternion.clone();
+  const propTarget = createIdentityPropTransform();
+  const propCurrent = createIdentityPropTransform();
+  const propDeltaQuat = new THREE.Quaternion();
+
+  function applyPropTransformNow() {
+    const gx = basePosX + propCurrent.dx;
+    const gz = basePosZ + propCurrent.dz;
+    const gy = getTerrainHeight(gx, gz) - 0.015 + propCurrent.dy;
+    rigRoot.position.set(gx, gy, gz);
+    propTransformToQuat(propCurrent, propDeltaQuat);
+    rigRoot.quaternion.copy(propDeltaQuat).multiply(baseQuat);
+    rigRoot.scale.setScalar(worldScale * propCurrent.scale);
+  }
+
+  function setPropTransform(rawTx, { instant = false } = {}) {
+    copyPropTransform(propTarget, normalizePropTransform(rawTx));
+    if (instant) {
+      copyPropTransform(propCurrent, propTarget);
+      applyPropTransformNow();
+      rigRoot.updateMatrixWorld(true);
+    }
+  }
+
   // --- Natural Idle + Random 2.5~4.0s Button-Press Animation Controller ---
   const animState = {
     // Random head glance targets
@@ -523,6 +558,9 @@ export async function loadGrasshopper(gameboy, sunDirection, existingAssets = nu
   }
 
   function update(dt, elapsed) {
+    dampPropTransform(propCurrent, propTarget, 6.5, dt);
+    applyPropTransformNow();
+
     // 1. Continuous gentle breathing (body rise/fall, subtle thorax expansion, hind leg spring counterbalance)
     const breathPhase = elapsed * 2.45;
     const breath = Math.sin(breathPhase);
@@ -681,6 +719,8 @@ export async function loadGrasshopper(gameboy, sunDirection, existingAssets = nu
     group: rigRoot,
     assets,
     worldScale,
+    setPropTransform,
+    getPropTransform: () => ({ ...propTarget }),
     triggerTap,
     glanceLeft,
     update,

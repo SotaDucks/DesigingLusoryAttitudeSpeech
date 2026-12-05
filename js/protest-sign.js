@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { visibilityCheckedRaycast } from './prop-transforms.js';
 import { createRng } from './utils.js';
 
 const BOARD_WIDTH = 0.226;
@@ -458,8 +459,8 @@ export async function createProtestSign() {
   sign.traverse(mesh => {
     if (!mesh.isMesh) return;
     mesh.receiveShadow = true;
-    // Hidden props would still catch the book controller's recursive raycasts.
-    mesh.raycast = () => {};
+    // Hidden props never catch raycasts, while visible signs select their parent carrier group.
+    mesh.raycast = visibilityCheckedRaycast;
   });
 
   const displays = { mathBlaster: crt, lingoLegend: modern?.display, iphone: iphone?.display };
@@ -595,11 +596,11 @@ function createBogostPosterTexture() {
   ctx.stroke();
   ctx.restore();
 
-  // Attribution footer: "— Bogost 2011"
+  // Attribution footer: "— Bogost 2015"
   ctx.fillStyle = '#1f2320';
   ctx.font = 'italic 700 54px "Cormorant Garamond", Georgia, serif';
   ctx.textAlign = 'right';
-  ctx.fillText('— Bogost 2011', width - 78, 614);
+  ctx.fillText('— Bogost 2015', width - 78, 614);
 
   // Subtle paper grain
   const random = createRng(2011);
@@ -650,8 +651,177 @@ export function createBogostSign() {
   sign.traverse(mesh => {
     if (!mesh.isMesh) return;
     mesh.receiveShadow = true;
-    mesh.raycast = () => {};
+    mesh.raycast = visibilityCheckedRaycast;
   });
 
   return { group: sign };
+}
+
+function createBogostMaskTexture(faceImage) {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  // Hand-cut slightly irregular paper silhouette (wide oval around head + hair + glasses + beard)
+  const drawCutoutPath = (pad = 0) => {
+    const cx = size * 0.5;
+    const cy = size * 0.51;
+    const rx = size * 0.36 + pad;
+    const ry = size * 0.43 + pad;
+    ctx.beginPath();
+    const steps = 28;
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      // Subtle scissor-cut wobble so it reads like a hastily cut paper printout
+      const wobble = 1 + Math.sin(a * 5 + 0.7) * 0.022 + Math.cos(a * 9 - 0.3) * 0.014;
+      const x = cx + Math.cos(a) * rx * wobble;
+      const y = cy + Math.sin(a) * ry * wobble;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+  };
+
+  // Thin off-white paper scissor border
+  ctx.save();
+  drawCutoutPath(12);
+  ctx.fillStyle = '#f2ebdc';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(132, 114, 86, 0.38)';
+  ctx.stroke();
+  ctx.restore();
+
+  // Clip portrait inside the paper cutout
+  ctx.save();
+  drawCutoutPath(0);
+  ctx.clip();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+  if (faceImage) {
+    // Center and zoom slightly onto his iconic glasses + beard face
+    const imgAspect = faceImage.width / Math.max(1, faceImage.height);
+    const drawH = size * 0.96;
+    const drawW = drawH * imgAspect;
+    ctx.drawImage(faceImage, (size - drawW) * 0.5, size * 0.04, drawW, drawH);
+  }
+  // Subtle printed-paper grain & slight diagonal paper fold crease
+  const random = createRng(1024);
+  for (let i = 0; i < 1200; i++) {
+    ctx.fillStyle = random() < 0.5 ? 'rgba(255, 250, 238, 0.08)' : 'rgba(60, 50, 38, 0.05)';
+    ctx.fillRect(random() * size, random() * size, 1 + random() * 3, 1 + random() * 2);
+  }
+  ctx.restore();
+
+  // Two crooked beige masking-tape strips on the paper face
+  const drawTape = (x, y, angle, w, h) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.fillStyle = 'rgba(232, 210, 152, 0.88)';
+    ctx.strokeStyle = 'rgba(176, 148, 92, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.5, -h * 0.5);
+    ctx.lineTo(w * 0.5, -h * 0.47);
+    ctx.lineTo(w * 0.48, h * 0.5);
+    ctx.lineTo(-w * 0.5, h * 0.47);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  };
+  drawTape(size * 0.27, size * 0.14, -0.52, 92, 28);
+  drawTape(size * 0.74, size * 0.15, 0.46, 88, 28);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+export async function createBogostMask() {
+  const mask = new THREE.Group();
+  mask.name = 'Act10BogostMask';
+  mask.visible = false;
+
+  const imgLoader = new THREE.ImageLoader();
+  let faceImage = null;
+  try {
+    const faceUrl = new URL('../assets/protest-sign/bogost-face.png', import.meta.url);
+    faceImage = await imgLoader.loadAsync(faceUrl.href);
+  } catch (err) {
+    console.warn('Could not load bogost-face.png:', err);
+  }
+
+  const map = createBogostMaskTexture(faceImage);
+  const maskW = 0.165;
+  const maskH = 0.175;
+  const geo = new THREE.PlaneGeometry(maskW, maskH, 10, 6);
+  // Gently curve the paper mask horizontally (subtle curve so edges never clip into the eye/snout)
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const nx = x / (maskW * 0.5);
+    pos.setZ(i, -0.012 * nx * nx);
+  }
+  geo.computeVertexNormals();
+
+  const frontMat = new THREE.MeshStandardMaterial({
+    map,
+    alphaTest: 0.35,
+    roughness: 0.88,
+    metalness: 0.0,
+    emissive: 0xffffff,
+    emissiveMap: map,
+    emissiveIntensity: 0.22,
+    side: THREE.FrontSide,
+  });
+  const backMat = new THREE.MeshStandardMaterial({
+    color: '#ebe2cd',
+    alphaMap: map,
+    alphaTest: 0.35,
+    roughness: 0.92,
+    side: THREE.BackSide,
+  });
+
+  const frontMesh = new THREE.Mesh(geo, frontMat);
+  frontMesh.name = 'BogostMaskFront';
+  frontMesh.castShadow = true;
+
+  const backMesh = new THREE.Mesh(geo, backMat);
+  backMesh.name = 'BogostMaskBack';
+  backMesh.position.z = -0.0015;
+
+  // Two tiny 3D masking-tape tabs sticking from the paper onto the grasshopper's forehead
+  const tapeMat = new THREE.MeshStandardMaterial({
+    color: '#ebd79f',
+    roughness: 0.78,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+  });
+  const tapeGeo = new THREE.PlaneGeometry(0.036, 0.015);
+  const tapeL = new THREE.Mesh(tapeGeo, tapeMat);
+  tapeL.position.set(-0.040, 0.056, -0.010);
+  tapeL.rotation.set(0.32, -0.25, -0.52);
+
+  const tapeR = new THREE.Mesh(tapeGeo, tapeMat);
+  tapeR.position.set(0.042, 0.054, -0.010);
+  tapeR.rotation.set(0.32, 0.25, 0.46);
+
+  mask.add(frontMesh, backMesh, tapeL, tapeR);
+  // Stick onto the front-left eye/cheek corner facing the Act 10 camera cleanly with zero clipping
+  mask.position.set(0.048, 0.025, 0.078);
+  mask.rotation.set(-0.06, 0.72, -0.05, 'YXZ');
+
+  mask.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    mesh.receiveShadow = true;
+    mesh.raycast = visibilityCheckedRaycast;
+  });
+
+  return { group: mask };
 }

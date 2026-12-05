@@ -9,6 +9,15 @@ import { loadGrasshopper } from './grasshopper.js';
 import { LAND_PAL, LAND_U, SHADOW_LAYER, bakeLandTextures, srgbVec3 } from './land-core.js';
 import { createTiltShiftPost } from './postprocess.js';
 import { openPresentationStore } from './presentation-store.js';
+import { createPropGizmo } from './prop-gizmo.js';
+import {
+  createIdentityPropTransform,
+  findPropGroupId,
+  isHierarchyVisible,
+  isIdentityPropTransform,
+  normalizePropTransform,
+  sanitizeActProps,
+} from './prop-transforms.js';
 import { createTextPanel } from './text-panel.js';
 import { createTuningPanel } from './tuning-panel.js';
 import { damp, fbm2D, getTerrainHeight } from './utils.js';
@@ -52,21 +61,130 @@ const scrimEl = document.querySelector('.editorial-scrim');
 let currentActIndex = 0;
 let currentActId = ACTS[0].id;
 let gameboyRef = null;
+let grasshopperRef = null;
 let bookAct = null;
 let broccoliAct = null;
+let propGizmo = null;
+let selectedPropId = null;
+let propGizmoMode = 'translate';
+let currentActProps = {};
+const PROP_HISTORY_LIMIT = 60;
+const propHistoryByAct = new Map();
+let gizmoDragBeforeProps = null;
+let lastSliderHistoryMeta = null;
 let impactShake = 0;
 let snapCameraToTarget = null;
 let textSwapTimer = null;
 let pendingBookOpenReveal = null;
 let pendingBroccoliLandReveal = null;
 
-function applyActControllers(actDef, { instant = false } = {}) {
+// =========================================================
+// Canonical 3D Prop Group Registry (All 10 Acts)
+// Every editable 3D actor/prop + its attachments (signs, bubbles) is grouped
+// under one semantic `id` so the user edits each logical entity as a single unit.
+// =========================================================
+const PROP_GROUPS = [
+  {
+    id: 'gameboy',
+    getLabel: () => 'Game Boy 主机',
+    isActiveInAct: () => Boolean(gameboyRef),
+    getObject: () => gameboyRef?.group ?? null,
+    getGizmoOrigin: (obj, tx, out) => {
+      obj.updateMatrixWorld(true);
+      return obj.localToWorld(out.set(0, 0.95, 0));
+    },
+  },
+  {
+    id: 'playerGrasshopper',
+    getLabel: () => '玩游戏机蚂蚱',
+    isActiveInAct: () => Boolean(grasshopperRef),
+    getObject: () => grasshopperRef?.group ?? null,
+    getGizmoOrigin: (obj, tx, out) => {
+      obj.updateMatrixWorld(true);
+      obj.getWorldPosition(out);
+      out.y += 0.52 * (tx?.scale ?? 1);
+      return out;
+    },
+  },
+  {
+    id: 'book',
+    getLabel: actDef => (actDef.bookMode === 'door' || actDef.bookMode === 'doorOpen' ? 'PULLSH 木门' : '精装书'),
+    isActiveInAct: actDef => Boolean(bookAct) && actDef.bookMode !== 'hidden',
+    getObject: () => bookAct?.bookGroup ?? null,
+    getGizmoOrigin: (obj, tx, out) => {
+      obj.updateMatrixWorld(true);
+      return obj.localToWorld(out.set(0, 1.25, 0));
+    },
+  },
+  {
+    id: 'carrierL',
+    getLabel: actDef => (actDef.bookMode === 'fallen' ? '左蚂蚱（含举牌）' : '左搬运蚂蚱'),
+    isActiveInAct: actDef => Boolean(bookAct) && actDef.bookMode !== 'hidden',
+    getObject: () => bookAct?.carrierLGroup ?? null,
+    getGizmoOrigin: (obj, tx, out) => {
+      obj.updateMatrixWorld(true);
+      obj.getWorldPosition(out);
+      out.y += 0.45 * (tx?.scale ?? 1);
+      return out;
+    },
+  },
+  {
+    id: 'carrierR',
+    getLabel: actDef => (actDef.rightSignMode === 'bogost' ? '右蚂蚱（含举牌）' : '右搬运蚂蚱'),
+    isActiveInAct: actDef => Boolean(bookAct) && actDef.bookMode !== 'hidden',
+    getObject: () => bookAct?.carrierRGroup ?? null,
+    getGizmoOrigin: (obj, tx, out) => {
+      obj.updateMatrixWorld(true);
+      obj.getWorldPosition(out);
+      out.y += 0.45 * (tx?.scale ?? 1);
+      return out;
+    },
+  },
+  {
+    id: 'broccoli',
+    getLabel: () => '巧克力西兰花',
+    isActiveInAct: actDef => Boolean(broccoliAct) && actDef.broccoliMode === 'active',
+    getObject: () => broccoliAct?.broccoliHolder ?? null,
+    getGizmoOrigin: (obj, tx, out) => {
+      obj.updateMatrixWorld(true);
+      return obj.localToWorld(out.set(0, 0.92, 0));
+    },
+  },
+];
+
+function getPropGroupDef(groupId) {
+  return PROP_GROUPS.find(g => g.id === groupId) ?? null;
+}
+
+function getActivePropGroups(actDef = ACTS[currentActIndex]) {
+  return PROP_GROUPS.filter(g => g.isActiveInAct(actDef));
+}
+
+function getPropTransformForCurrentAct(groupId) {
+  return normalizePropTransform(currentActProps[groupId]);
+}
+
+function applyAllPropOverrides(propsMap, { instant = false } = {}) {
+  gameboyRef?.setPropTransform(propsMap.gameboy, { instant });
+  grasshopperRef?.setPropTransform(propsMap.playerGrasshopper, { instant });
+  bookAct?.setProps(propsMap, { instant });
+  broccoliAct?.setPropTransform(propsMap.broccoli, { instant });
+}
+
+function applyActControllers(actDef, { instant = false, props = currentActProps } = {}) {
   if (instant) {
     impactShake = 0;
   }
+  gameboyRef?.setPropTransform(props.gameboy, { instant });
+  grasshopperRef?.setPropTransform(props.playerGrasshopper, { instant });
   gameboyRef?.setScreenMode(actDef.lcdMode, { instant });
-  bookAct?.setMode(actDef.bookMode, { instant, signMode: actDef.signMode, rightSignMode: actDef.rightSignMode });
-  broccoliAct?.setMode(actDef.broccoliMode, { instant });
+  bookAct?.setMode(actDef.bookMode, {
+    instant,
+    signMode: actDef.signMode,
+    rightSignMode: actDef.rightSignMode,
+    props,
+  });
+  broccoliAct?.setMode(actDef.broccoliMode, { instant, props: props.broccoli });
 }
 
 function getActBaseScene(actDef, fallbackScene) {
@@ -93,11 +211,13 @@ function getActSavedOrDefault(actDef, fallbackScene) {
   return {
     scene: saved.scene ?? defaults.scene,
     textLayout: saved.textLayout ?? defaults.textLayout,
+    props: sanitizeActProps(saved.props),
     sceneDefaults: defaults.scene,
   };
 }
 
 const act1Data = presentation.getAct('1');
+currentActProps = sanitizeActProps(act1Data.props);
 const editableText = createEditableTextLayer(coverOverlay, {
   initialActId: '1',
   initialLayout: act1Data.textLayout,
@@ -120,6 +240,177 @@ const ROAM_KEY_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 
 let roamShift = false;
 
 let applySceneParams;
+
+function getPropHistoryForAct(actId = currentActId) {
+  const key = String(actId);
+  let hist = propHistoryByAct.get(key);
+  if (!hist) {
+    hist = { undo: [], redo: [] };
+    propHistoryByAct.set(key, hist);
+  }
+  return hist;
+}
+
+function propsEqual(a, b) {
+  return JSON.stringify(sanitizeActProps(a)) === JSON.stringify(sanitizeActProps(b));
+}
+
+function pushPropHistory(actId, beforeProps, afterProps, { selectedId = selectedPropId, coalesceKey = null } = {}) {
+  const before = sanitizeActProps(beforeProps);
+  const after = sanitizeActProps(afterProps);
+  if (propsEqual(before, after)) return;
+
+  const hist = getPropHistoryForAct(actId);
+  const now = performance.now();
+  if (
+    coalesceKey &&
+    lastSliderHistoryMeta &&
+    lastSliderHistoryMeta.actId === String(actId) &&
+    lastSliderHistoryMeta.key === coalesceKey &&
+    now - lastSliderHistoryMeta.time < 650 &&
+    hist.undo.length > 0
+  ) {
+    hist.undo[hist.undo.length - 1].afterProps = after;
+    lastSliderHistoryMeta.time = now;
+    hist.redo.length = 0;
+    return;
+  }
+
+  hist.undo.push({ beforeProps: before, afterProps: after, selectedId });
+  if (hist.undo.length > PROP_HISTORY_LIMIT) hist.undo.shift();
+  hist.redo.length = 0;
+  lastSliderHistoryMeta = coalesceKey ? { actId: String(actId), key: coalesceKey, time: now } : null;
+}
+
+function restorePropHistory(redo = false) {
+  const hist = getPropHistoryForAct(currentActId);
+  const from = redo ? hist.redo : hist.undo;
+  const to = redo ? hist.undo : hist.redo;
+  if (from.length === 0) return false;
+  const entry = from.pop();
+  to.push(entry);
+  lastSliderHistoryMeta = null;
+
+  const nextProps = sanitizeActProps(redo ? entry.afterProps : entry.beforeProps);
+  currentActProps = nextProps;
+  applyAllPropOverrides(currentActProps, { instant: true });
+  presentation.saveAct(currentActId, 'props', currentActProps);
+  if (entry.selectedId && getPropGroupDef(entry.selectedId)?.isActiveInAct(ACTS[currentActIndex])) {
+    selectedPropId = entry.selectedId;
+  }
+  syncPropEditorUI();
+  return true;
+}
+
+function undoPropEdit() {
+  return restorePropHistory(false);
+}
+
+function redoPropEdit() {
+  return restorePropHistory(true);
+}
+
+function syncPropEditorUI() {
+  const actDef = ACTS[currentActIndex];
+  const activeGroups = getActivePropGroups(actDef);
+  if (selectedPropId && !activeGroups.some(g => g.id === selectedPropId)) {
+    selectedPropId = null;
+  }
+  const gizmoActive = Boolean(selectedPropId) && !tuningPanel.isRoaming();
+  propGizmo?.setEnabled(gizmoActive);
+  if (propGizmo && propGizmo.getMode() !== propGizmoMode) {
+    propGizmo.setMode(propGizmoMode);
+  }
+  const hist = getPropHistoryForAct(currentActId);
+  tuningPanel.setPropStudioState({
+    groups: activeGroups.map(g => ({
+      id: g.id,
+      label: g.getLabel(actDef),
+      modified: !isIdentityPropTransform(currentActProps[g.id]),
+    })),
+    selectedId: selectedPropId,
+    mode: propGizmoMode,
+    transform: selectedPropId ? getPropTransformForCurrentAct(selectedPropId) : null,
+    hasNextAct: currentActIndex < ACTS.length - 1,
+    canUndo: hist.undo.length > 0,
+    canRedo: hist.redo.length > 0,
+  });
+}
+
+function selectProp(groupId) {
+  if (!groupId) {
+    selectedPropId = null;
+    syncPropEditorUI();
+    return;
+  }
+  const actDef = ACTS[currentActIndex];
+  const def = getPropGroupDef(groupId);
+  if (!def || !def.isActiveInAct(actDef)) {
+    selectedPropId = null;
+  } else {
+    selectedPropId = groupId;
+  }
+  syncPropEditorUI();
+}
+
+function setPropGizmoMode(nextMode) {
+  if (nextMode !== 'translate' && nextMode !== 'rotate' && nextMode !== 'scale') return;
+  propGizmoMode = nextMode;
+  propGizmo?.setMode(propGizmoMode);
+  syncPropEditorUI();
+}
+
+function updatePropTransform(groupId, nextTx, { save = true, recordHistory = false, coalesceKey = null } = {}) {
+  const before = recordHistory ? structuredClone(currentActProps) : null;
+  const normalized = normalizePropTransform(nextTx);
+  const nextMap = { ...currentActProps };
+  if (isIdentityPropTransform(normalized)) {
+    delete nextMap[groupId];
+  } else {
+    nextMap[groupId] = normalized;
+  }
+  currentActProps = sanitizeActProps(nextMap);
+  applyAllPropOverrides(currentActProps, { instant: true });
+  if (recordHistory) {
+    pushPropHistory(currentActId, before, currentActProps, { selectedId: groupId, coalesceKey });
+  }
+  if (save) {
+    presentation.saveAct(currentActId, 'props', currentActProps);
+  }
+  syncPropEditorUI();
+}
+
+function resetPropTransform(groupId) {
+  lastSliderHistoryMeta = null;
+  updatePropTransform(groupId, createIdentityPropTransform(), { save: true, recordHistory: true });
+}
+
+function resetAllCurrentActProps() {
+  lastSliderHistoryMeta = null;
+  const before = structuredClone(currentActProps);
+  currentActProps = {};
+  applyAllPropOverrides(currentActProps, { instant: true });
+  pushPropHistory(currentActId, before, currentActProps);
+  presentation.saveAct(currentActId, 'props', currentActProps);
+  syncPropEditorUI();
+}
+
+function copyPropTransformToNextAct(groupId) {
+  if (currentActIndex >= ACTS.length - 1) return;
+  const nextAct = ACTS[currentActIndex + 1];
+  const beforeNext = sanitizeActProps(presentation.getAct(nextAct.id).props);
+  const nextSaved = structuredClone(beforeNext);
+  const tx = getPropTransformForCurrentAct(groupId);
+  if (isIdentityPropTransform(tx)) {
+    delete nextSaved[groupId];
+  } else {
+    nextSaved[groupId] = tx;
+  }
+  const cleanedNext = sanitizeActProps(nextSaved);
+  pushPropHistory(nextAct.id, beforeNext, cleanedNext, { selectedId: groupId });
+  presentation.saveAct(nextAct.id, 'props', cleanedNext);
+}
+
 const tuningPanel = createTuningPanel({
   acts: ACTS,
   initialActId: ACTS[0].id,
@@ -133,7 +424,16 @@ const tuningPanel = createTuningPanel({
       roamKeys.clear();
       roamShift = false;
     }
+    syncPropEditorUI();
   },
+  onSelectProp: selectProp,
+  onPropModeChange: setPropGizmoMode,
+  onPropTransformChange: (groupId, nextTx) =>
+    updatePropTransform(groupId, nextTx, { save: true, recordHistory: true, coalesceKey: `slider:${groupId}` }),
+  onResetProp: resetPropTransform,
+  onResetAllProps: resetAllCurrentActProps,
+  onCopyPropToNextAct: copyPropTransformToNextAct,
+  onUndoProp: undoPropEdit,
 });
 presentation.connectStatus(document.querySelectorAll('[data-project-save-status]'));
 
@@ -167,9 +467,10 @@ function setActIndex(nextIndex, { instant = false } = {}) {
     document.body.classList.toggle(`is-act-${act.id}`, currentActId === act.id);
   }
 
-  // Switch Scene Studio to the target act's completely isolated scene parameters
+  // Switch Scene Studio to the target act's completely isolated scene parameters & 3D prop overrides
   const act1SceneNow = presentation.getAct('1').scene ?? act1ResolvedScene;
   const nextData = getActSavedOrDefault(actDef, act1SceneNow);
+  currentActProps = nextData.props;
   tuningPanel.setActParams(actDef.id, nextData.scene, {
     label: actDef.label,
     defaults: nextData.sceneDefaults,
@@ -181,8 +482,9 @@ function setActIndex(nextIndex, { instant = false } = {}) {
     snapCameraToTarget?.();
   }
 
-  // Trigger act-specific 3D choreography & Game Boy LCD screen mode
-  applyActControllers(actDef, { instant });
+  // Trigger act-specific 3D choreography, prop overrides & Game Boy LCD screen mode
+  applyActControllers(actDef, { instant, props: currentActProps });
+  syncPropEditorUI();
 
   // Transition the text layer to the target act's isolated textLayout
   clearTimeout(textSwapTimer);
@@ -251,7 +553,31 @@ window.lusoryPresentation = {
     if (idx !== -1) setActIndex(idx, options);
   },
   jumpToAct,
+  selectProp,
+  setPropMode: setPropGizmoMode,
+  getSelectedProp: () => selectedPropId,
+  getPropMode: () => propGizmoMode,
+  getActProps: () => structuredClone(currentActProps),
+  getPropGroups: () => getActivePropGroups().map(g => ({ id: g.id, label: g.getLabel(ACTS[currentActIndex]) })),
 };
+
+// Capture-phase Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y for 3D Prop Editing (runs before editable-text.js)
+window.addEventListener(
+  'keydown',
+  event => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || editableText.isEditing()) return;
+    const command = (event.ctrlKey || event.metaKey) && !event.altKey;
+    if (!command || (event.code !== 'KeyZ' && event.code !== 'KeyY')) return;
+    if (textPanel.isOpen() || isTypingTarget(event.target)) return;
+    if (selectedPropId === null && !tuningPanel.isOpen()) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const isRedo = event.shiftKey || event.code === 'KeyY';
+    if (isRedo) redoPropEdit();
+    else undoPropEdit();
+  },
+  true
+);
 
 window.addEventListener('keydown', event => {
   if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') roamShift = true;
@@ -274,14 +600,43 @@ window.addEventListener('keydown', event => {
   }
 
   if (event.code === 'Escape') {
-    const panel = textPanel.isOpen() ? textPanel : tuningPanel;
-    if (panel.isOpen()) {
+    if (textPanel.isOpen()) {
       event.preventDefault();
-      panel.close();
+      textPanel.close();
+      return;
+    }
+    if (tuningPanel.isOpen()) {
+      event.preventDefault();
+      tuningPanel.close();
+      return;
+    }
+    if (selectedPropId !== null) {
+      event.preventDefault();
+      selectProp(null);
+      return;
     }
     return;
   }
   if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || isTypingTarget(event.target)) return;
+
+  // Unity-style 3D prop edit mode hotkeys (W = Translate, E = Rotate, R = Uniform Scale)
+  if (!tuningPanel.isRoaming() && (selectedPropId !== null || tuningPanel.isOpen())) {
+    if (event.code === 'KeyW') {
+      event.preventDefault();
+      setPropGizmoMode('translate');
+      return;
+    }
+    if (event.code === 'KeyE') {
+      event.preventDefault();
+      setPropGizmoMode('rotate');
+      return;
+    }
+    if (event.code === 'KeyR') {
+      event.preventDefault();
+      setPropGizmoMode('scale');
+      return;
+    }
+  }
 
   // Slide navigation: ArrowRight, PageDown, or Space -> next act; ArrowLeft or PageUp -> previous act
   if (event.code === 'ArrowRight' || event.code === 'PageDown' || event.code === 'Space') {
@@ -305,10 +660,12 @@ window.addEventListener('keydown', event => {
   if (event.code === 'KeyS') {
     event.preventDefault();
     textPanel.close();
+    editableText.deselectAll();
     tuningPanel.toggle();
   } else if (event.code === 'KeyT') {
     event.preventDefault();
     tuningPanel.close();
+    selectProp(null);
     textPanel.toggle();
   }
 });
@@ -400,6 +757,7 @@ async function init() {
   // 6. Classic DMG-01 Game Boy planted vertically & reclined in the right-center meadow
   const gameboy = createGameBoy();
   gameboyRef = gameboy;
+  gameboy.setPropTransform(currentActProps.gameboy, { instant: true });
   gameboy.setScreenMode(ACTS[currentActIndex].lcdMode, { instant: true });
   enableHeroShadowLayer(gameboy.group);
   scene.add(gameboy.group);
@@ -408,10 +766,12 @@ async function init() {
   let grasshopper = null;
   try {
     grasshopper = await loadGrasshopper(gameboy, atmosphere.sunDirection);
+    grasshopperRef = grasshopper;
+    grasshopper.setPropTransform(currentActProps.playerGrasshopper, { instant: true });
     enableHeroShadowLayer(grasshopper.group);
     scene.add(grasshopper.group);
 
-    // 7b. Act 3-7: Two carrier grasshoppers + openable hardcover / PULLSH door / fallen stage
+    // 7b. Act 3-10: Two carrier grasshoppers + openable hardcover / PULLSH door / fallen stage + signs
     bookAct = await createBookAct(
       grasshopper.assets,
       grasshopper.worldScale,
@@ -420,18 +780,69 @@ async function init() {
     enableHeroShadowLayer(bookAct.group);
     scene.add(bookAct.group);
     const actDef = ACTS[currentActIndex];
-    bookAct.setMode(actDef.bookMode, { instant: true, signMode: actDef.signMode, rightSignMode: actDef.rightSignMode });
+    bookAct.setMode(actDef.bookMode, {
+      instant: true,
+      signMode: actDef.signMode,
+      rightSignMode: actDef.rightSignMode,
+      props: currentActProps,
+    });
 
-    // 7c. Act 7: Chocolate-jacketed Cool Broccoli smashing in off-camera onto the open book
+    // 7c. Act 7-10: Chocolate-jacketed Cool Broccoli smashing in off-camera onto the open book
     broccoliAct = await createBroccoliAct(bookAct, camera, () => {
       impactShake = 1.0;
     });
     enableHeroShadowLayer(broccoliAct.group);
     scene.add(broccoliAct.group);
-    broccoliAct.setMode(ACTS[currentActIndex].broccoliMode, { instant: true });
+    broccoliAct.setMode(ACTS[currentActIndex].broccoliMode, {
+      instant: true,
+      props: currentActProps.broccoli,
+    });
   } catch (err) {
     console.error('Failed to load grasshopper.fbx, Act 3-6 book, or Act 7 broccoli:', err);
   }
+
+  // 7d. Unity-style 3-axis 3D Prop Gizmo rendered crisp on top of Tilt-Shift DOF
+  const gizmoOriginTmp = new THREE.Vector3();
+  propGizmo = createPropGizmo({
+    domElement: renderer.domElement,
+    camera,
+    clientToStageNDC,
+    getTargetState: () => {
+      if (!selectedPropId) return null;
+      const actDef = ACTS[currentActIndex];
+      const def = getPropGroupDef(selectedPropId);
+      if (!def || !def.isActiveInAct(actDef)) return null;
+      const obj = def.getObject();
+      if (!obj || !isHierarchyVisible(obj)) return null;
+      const tx = getPropTransformForCurrentAct(selectedPropId);
+      def.getGizmoOrigin(obj, tx, gizmoOriginTmp);
+      return {
+        visible: true,
+        origin: gizmoOriginTmp,
+        transform: tx,
+      };
+    },
+    onDragStateChange: isDragging => {
+      if (isDragging) {
+        gizmoDragBeforeProps = structuredClone(currentActProps);
+        lastSliderHistoryMeta = null;
+      }
+    },
+    onTransformChange: nextTx => {
+      if (selectedPropId) {
+        updatePropTransform(selectedPropId, nextTx, { save: false });
+      }
+    },
+    onTransformCommit: () => {
+      if (gizmoDragBeforeProps !== null) {
+        pushPropHistory(currentActId, gizmoDragBeforeProps, currentActProps, { selectedId: selectedPropId });
+        gizmoDragBeforeProps = null;
+      }
+      presentation.saveAct(currentActId, 'props', currentActProps);
+      syncPropEditorUI();
+    },
+  });
+  syncPropEditorUI();
 
   // 8. Cinema-grade 3D Tilt-Shift Miniature Photography Post-Processor (SSAO + Linear Optical Bokeh DOF)
   const post = createTiltShiftPost(renderer, scene, camera);
@@ -529,9 +940,42 @@ async function init() {
   const pushPos = new THREE.Vector3(0, -999, 0);
 
   renderer.domElement.addEventListener('pointerdown', (e) => {
+    // 1. If a 3D prop is selected (even after hiding S drawer!), allow dragging its Unity gizmo handles
+    if (selectedPropId && !tuningPanel.isRoaming() && propGizmo?.handlePointerDown(e)) {
+      return;
+    }
+
     const ndc = clientToStageNDC(e.clientX, e.clientY);
+    if (!ndc.inside) return;
     clickNDC.set(ndc.x, ndc.y);
     raycaster.setFromCamera(clickNDC, camera);
+
+    // 2. Selecting a 3D prop group by clicking is ONLY allowed while the S menu is open!
+    if (tuningPanel.isOpen()) {
+      if (tuningPanel.isRoaming()) return;
+      const pickRoots = getActivePropGroups()
+        .map(g => g.getObject())
+        .filter(obj => obj && isHierarchyVisible(obj));
+      const hits = raycaster.intersectObjects(pickRoots, true);
+      let pickedGroupId = null;
+      for (const hit of hits) {
+        if (!isHierarchyVisible(hit.object)) continue;
+        const gid = findPropGroupId(hit.object);
+        if (gid) {
+          pickedGroupId = gid;
+          break;
+        }
+      }
+      selectProp(pickedGroupId);
+      return;
+    }
+
+    // 3. When S drawer is closed while a prop remains selected, do not switch selection or trigger poke
+    if (selectedPropId !== null) {
+      return;
+    }
+
+    // 4. Normal live-presentation interactive pokes/taps
     if (broccoliAct?.isActive()) {
       const brocHits = raycaster.intersectObject(broccoliAct.group, true);
       if (brocHits.length > 0) {
@@ -625,7 +1069,13 @@ async function init() {
   // Lightweight raymarch onto analytical terrain for smooth cursor grass parting
   function updateCursorGrassPush(dt) {
     let hit = false;
-    if (pointer.active && !tuningPanel.isOpen() && !textPanel.isOpen() && !document.body.classList.contains('is-manipulating-text')) {
+    if (
+      pointer.active &&
+      !tuningPanel.isOpen() &&
+      !textPanel.isOpen() &&
+      !propGizmo?.isDragging() &&
+      !document.body.classList.contains('is-manipulating-text')
+    ) {
       hoverNDC.set(pointer.targetX, pointer.targetY);
       hoverRay.setFromCamera(hoverNDC, camera);
       const o = hoverRay.ray.origin;
@@ -716,11 +1166,12 @@ async function init() {
       }
     }
 
-    pointer.smoothX = damp(pointer.smoothX, isRoamingNow ? 0 : pointer.targetX * userParallaxScale, 3.6, dt);
-    pointer.smoothY = damp(pointer.smoothY, isRoamingNow ? 0 : pointer.targetY * userParallaxScale, 3.6, dt);
+    const freezeCameraMotion = isRoamingNow || Boolean(propGizmo?.isDragging());
+    pointer.smoothX = damp(pointer.smoothX, freezeCameraMotion ? 0 : pointer.targetX * userParallaxScale, 3.6, dt);
+    pointer.smoothY = damp(pointer.smoothY, freezeCameraMotion ? 0 : pointer.targetY * userParallaxScale, 3.6, dt);
 
     // Organic multi-octave handheld/macro lens noise so the shot feels alive even without input
-    const nAmt = isRoamingNow ? 0 : cameraNoiseStrength;
+    const nAmt = freezeCameraMotion ? 0 : cameraNoiseStrength;
     const noisePosX =
       (fbm2D(elapsed * 0.24, 1.37, 3) * 0.13 + Math.sin(elapsed * 0.41) * 0.032) * nAmt;
     const noisePosY =
@@ -803,6 +1254,11 @@ async function init() {
 
     // Render main frame through 3D Tilt-Shift Bokeh DOF & Contact SSAO post-processor
     post.render();
+
+    // Render crisp Unity-style 3-axis 3D Prop Gizmo on top (unaffected by DOF/SSAO)
+    if (propGizmo) {
+      propGizmo.render(renderer);
+    }
   }
 
   animate();

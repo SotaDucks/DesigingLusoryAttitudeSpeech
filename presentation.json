@@ -174,7 +174,18 @@
           "frameAnimSpeed": 1,
           "id": "text-aafb8eec-dd31-483a-9436-7c4edd0f42b7"
         }
-      ]
+      ],
+      "props": {
+        "playerGrasshopper": {
+          "dx": 0.2764,
+          "dy": 0,
+          "dz": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "scale": 1
+        }
+      }
     },
     "2": {
       "scene": {
@@ -391,7 +402,27 @@
         "rocksVisible": false,
         "scrimOpacity": 0
       },
-      "textLayout": []
+      "textLayout": [],
+      "props": {
+        "book": {
+          "dx": -0.1336,
+          "dy": 0,
+          "dz": 0,
+          "rx": -0.0017,
+          "ry": -0.002,
+          "rz": 0,
+          "scale": 1
+        },
+        "carrierL": {
+          "dx": -0.1281,
+          "dy": 0,
+          "dz": -0.5094,
+          "rx": 0,
+          "ry": 0.0518,
+          "rz": 0,
+          "scale": 1
+        }
+      }
     },
     "4": {
       "scene": {
@@ -610,7 +641,18 @@
         "rocksVisible": false,
         "scrimOpacity": 0
       },
-      "textLayout": []
+      "textLayout": [],
+      "props": {
+        "carrierL": {
+          "dx": 0.1729,
+          "dy": -0.0869,
+          "dz": 0.6031,
+          "rx": 0,
+          "ry": 1.1008,
+          "rz": 0,
+          "scale": 1
+        }
+      }
     },
     "6": {
       "scene": {
@@ -1041,9 +1083,9 @@
         "shadowsCool": 1,
         "vignette": 0.22,
         "cameraFov": 33,
-        "cameraOffsetX": -1.724,
-        "cameraOffsetY": -1.29,
-        "cameraOffsetZ": 1.847,
+        "cameraOffsetX": -1.586,
+        "cameraOffsetY": -1.321,
+        "cameraOffsetZ": 2.025,
         "cameraYawOffset": 0.878,
         "cameraPitchOffset": 0.1495,
         "parallaxStrength": 0.1,
@@ -1051,8 +1093,19 @@
         "rocksVisible": false,
         "scrimOpacity": 0
       },
-      "textLayout": []
+      "textLayout": [],
+      "props": {
+        "carrierR": {
+          "dx": 0.4879,
+          "dy": -0.3598,
+          "dz": 0.5563,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "scale": 1
+        }
+      }
     }
   },
-  "revision": "744574bd-f149-449b-9c84-065abb11fb53"
+  "revision": "348bf84b-7831-4a17-99ba-e0c2b4b5418d"
 }

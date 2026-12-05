@@ -22,7 +22,7 @@ The presentation MUST render at an exact **16:9** aspect ratio regardless of bro
 - **Pointer & Raycasting**:
   - Convert pointer coordinates to NDC relative to `#presentation-stage.getBoundingClientRect()` (via `clientToStageNDC` in `js/main.js`), never `window.innerWidth / window.innerHeight`.
 - **Editor UI**:
-  - The `S` (Scene Studio) drawer, `T` (Text Editor) drawer, and Camera Roam HUD remain fixed to the outer browser viewport so editing controls are never clipped by the 16:9 stage.
+  - The `S` (Scene Studio) drawer, `T` (Text Editor) drawer, Camera Roam HUD, and Prop Edit HUD remain fixed to the outer browser viewport so editing controls are never clipped by the 16:9 stage.
 
 ---
 
@@ -35,7 +35,7 @@ The presentation MUST render at an exact **16:9** aspect ratio regardless of bro
   - `title`: short Chinese description used in act-switcher tooltips
   - Controller mode fields (e.g. `bookMode`, `lcdMode`, and any future prop controller mode fields)
   - `inheritFromActId` / `defaultSceneOverrides`: initial defaults when the act has not yet been saved to `presentation.json`
-- Every act's `scene` parameters and `textLayout` are completely isolated under `presentation.json -> acts[actId]`. Never let edits in one act mutate another act.
+- Every act's `scene` parameters, `textLayout`, and 3D `props` transform overrides are completely isolated under `presentation.json -> acts[actId]`. Never let edits in one act mutate another act.
 - **UI auto-sync**: Both the `T` drawer (`js/text-panel.js`) and `S` drawer (`js/tuning-panel.js`) dynamically render the quick act-jump buttons directly from `ACTS`. Never hardcode the total number of acts in UI components.
 
 ---
@@ -65,10 +65,47 @@ Whenever you add a new act or a new 3D controller module (like `js/book-act.js`,
 
 ---
 
-## 4. Local Development & Persistence
+## 4. Mandatory Rule: 3D Prop Grouping & Per-Act Editable Transforms (`props`)
+
+Every foreground 3D character, prop, or multi-part ensemble added to the presentation MUST be **grouped by logical entity** and wired into the per-act declarative `props` editing system (`js/prop-transforms.js`, `js/prop-gizmo.js`, `PROP_GROUPS` in `js/main.js`).
+
+### Contract for Every New 3D Prop or Character
+
+1. **Logical Entity Grouping (Parent + Attachments = One Group)**:
+   - Any character or prop and all of its visual attachments (e.g. a grasshopper + its held protest/screen/Bogost sign + its floating comic speech bubble; a book + its pages/door; a prop + its sub-meshes) MUST belong to **one** semantic `propGroupId`.
+   - Attach held accessories directly under the group's root `THREE.Group` (like `carrierL.rigRoot.add(protestSign)`) or derive their world transform from the group's final matrix/scale so translating, rotating, or uniformly scaling the group ALWAYS moves/rotates/scales the entire entity as one cohesive unit.
+   - Tag the group root with `markPropGroup(groupRoot, '<propGroupId>')` from `js/prop-transforms.js`.
+   - Register the group in `PROP_GROUPS` in `js/main.js` with:
+     - `id`: unique camelCase group identifier (e.g. `'gameboy'`, `'playerGrasshopper'`, `'book'`, `'carrierL'`, `'carrierR'`, `'broccoli'`, ...)
+     - `getLabel(actDef)`: act-aware Chinese display name shown in the `S` drawer and floating Prop Edit HUD
+     - `isActiveInAct(actDef)`: exact predicate for which acts the group is present in
+     - `getObject()`: returns the tagged `THREE.Object3D` root
+     - `getGizmoOrigin(obj, tx, out)`: returns a steady world-space visual center for the Unity 3-axis gizmo (never jittering from breathing/idle animation)
+   - Never leave new 3D props ungrouped or unregistered!
+
+2. **Visibility-Aware Raycasting for Toggleable Attachments**:
+   - Three.js `Raycaster.intersectObject(..., true)` traverses `visible === false` children. For any mesh/attachment whose visibility toggles across acts (e.g. signs, doors, alternate props), assign `mesh.raycast = visibilityCheckedRaycast` from `js/prop-transforms.js` instead of `() => {}`. Hidden meshes stay unclickable while visible attachments cleanly select their parent `propGroupId`.
+
+3. **Declarative Resting Delta & Natural Transitions (`presentation.json -> acts[actId].props`)**:
+   - Per-act overrides are stored as deltas relative to the act's default resting state:
+     `{ dx, dy, dz, rx, ry, rz, scale }` (Euler `'YXZ'` radians; **`scale` is strictly uniform** in `[0.25, 3.0]`, never non-uniform).
+   - Controllers MUST merge these deltas into their declarative resting state (using `dampPropTransform` / `propTransformToQuat` from `js/prop-transforms.js`) rather than expecting external code to mutate `mesh.position` directly:
+     - Grounded characters/props SHOULD resample `getTerrainHeight(x, z)` at their shifted `(x, z)` and add `dy` on top so horizontal adjustments hug terrain slopes naturally.
+     - On `{ instant: true }` (quick act jumps & live gizmo dragging): snap `propCurrent` immediately to `propTarget` and update world matrices synchronously on frame 0.
+     - On `{ instant: false }` (live presentation stepping): smoothly transition from the previous act's adjusted pose to the target act's adjusted resting pose (e.g. running/jogging carriers naturally turn and step to their new destination; curved flights compute their landing curve toward the adjusted target).
+
+4. **Selection & Unity Gizmo UX Invariants**:
+   - **Selection gating**: Clicking 3D objects to select a prop group is ONLY allowed while the `S` drawer is open (`tuningPanel.isOpen()`). Closing `S` keeps the current selection and 3D gizmo active so the user can inspect the unobstructed 16:9 stage; pressing `Esc` (when `S` is closed) deselects the prop.
+   - **Unity hotkeys & 3-color axes**: `W` = Translate (Red X / Green Y / Blue Z arrows + plane squares), `E` = Rotate (Red/Green/Blue rings), `R` = Uniform Scale (Red/Green/Blue cube arms + center hub, strictly uniform).
+   - **Post-DOF overlay**: `propGizmo.render(renderer)` MUST render in its own overlay `gizmoScene` AFTER `post.render()` with `clearDepth()`, so the gizmo stays crisp above Tilt-Shift Bokeh DOF and uses `clientToStageNDC` for all raycasts.
+
+---
+
+## 5. Local Development & Persistence
 
 - Start the local editor server with `python editor_server.py` (or `npm start`) so edits in `S`/`T` panels auto-save to `presentation.json`.
-- Before finishing any change to acts or layout, verify:
+- Before finishing any change to acts, props, or layout, verify:
   1. Both wide (e.g. 21:9 / 16:9) and narrow/tall (e.g. 4:3 / portrait) viewports preserve an exact 16:9 stage with aligned 2D text and 3D scene.
   2. Clicking non-adjacent acts in the `T` / `S` drawer (e.g. Act 1 -> Act 6 -> Act 4 -> Act 2 -> Act 5 -> Act 1) jumps instantaneously with no stuck animations or stale visuals.
-  3. Normal `ArrowRight` / `ArrowLeft` stepping still animates smoothly after an instant jump.
+  3. Normal `ArrowRight` / `ArrowLeft` stepping still animates smoothly after an instant jump, including smooth transitions between acts with custom `props` offsets.
+  4. Every 3D prop group in each act can be selected while `S` is open, remains editable with `W`/`E`/`R` after hiding `S`, and persists cleanly to `presentation.json -> acts[actId].props`.
