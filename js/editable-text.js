@@ -104,6 +104,8 @@ export function createEditableTextLayer(cover, { initialLayout, initialActId = '
   let currentActId = String(initialActId);
   let layout = loadTextLayout(initialLayout, { fallbackToDefaults: currentActId === '1' });
   const records = new Map();
+  const exitingBoxes = new Set();
+  let pendingEntries = new Set();
   const historyByAct = new Map();
   let undoStack = [];
   let redoStack = [];
@@ -334,19 +336,21 @@ export function createEditableTextLayer(cover, { initialLayout, initialActId = '
     box.append(frame);
 
     const record = { item, box, content, frame, corner };
-    box.addEventListener('focus', () => { if (!selectedIds.has(id)) select(id); });
-    box.addEventListener('pointerenter', () => { hoveredId = id; });
-    box.addEventListener('pointerleave', () => { if (hoveredId === id) hoveredId = null; });
+    box.addEventListener('focus', () => {
+      if (!selectedIds.has(record.item.id)) select(record.item.id);
+    });
+    box.addEventListener('pointerenter', () => { hoveredId = record.item.id; });
+    box.addEventListener('pointerleave', () => { if (hoveredId === record.item.id) hoveredId = null; });
     box.addEventListener('pointerdown', event => beginInteraction(event, record));
 
     if (!isDivider) {
       box.addEventListener('dblclick', event => {
         if (event.ctrlKey || event.metaKey || event.target.closest('[data-handle], [data-role="grip"]')) return;
-        startEditing(id, { x: event.clientX, y: event.clientY });
+        startEditing(record.item.id, { x: event.clientX, y: event.clientY });
       });
-      content.addEventListener('focusout', () => { if (editingId === id) stopEditing(); });
+      content.addEventListener('focusout', () => { if (editingId === record.item.id) stopEditing(); });
       content.addEventListener('beforeinput', event => {
-        if (editingId !== id) return;
+        if (editingId !== record.item.id) return;
         if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
           event.preventDefault();
           if (!composition) restoreHistory(event.inputType === 'historyRedo');
@@ -355,7 +359,7 @@ export function createEditableTextLayer(cover, { initialLayout, initialActId = '
         if (!composition) beforeInput = snapshot();
       });
       content.addEventListener('input', event => {
-        if (editingId !== id || composition || event.isComposing) return;
+        if (editingId !== record.item.id || composition || event.isComposing) return;
         updateText(record, event.inputType, beforeInput ?? snapshot());
         beforeInput = null;
       });
@@ -367,10 +371,10 @@ export function createEditableTextLayer(cover, { initialLayout, initialActId = '
         const before = composition;
         composition = null;
         beforeInput = null;
-        if (before && editingId === id) updateText(record, 'composition', before);
+        if (before && editingId === record.item.id) updateText(record, 'composition', before);
       });
       content.addEventListener('paste', event => {
-        if (editingId !== id) return;
+        if (editingId !== record.item.id) return;
         event.preventDefault();
         const value = event.clipboardData?.getData('text/plain').replace(/\r\n?/g, '\n');
         if (!value) return;
@@ -395,6 +399,8 @@ export function createEditableTextLayer(cover, { initialLayout, initialActId = '
       const record = records.get(item.id) ?? createRecord(item);
       record.item = item;
       records.set(item.id, record);
+      record.box.inert = pendingEntries.has(item.id);
+      record.box.classList.toggle('is-act-text-hidden', record.box.inert);
       if (record.box !== next) cover.insertBefore(record.box, next);
       next = record.box.nextElementSibling;
       applyStyle(record);
@@ -860,7 +866,7 @@ export function createEditableTextLayer(cover, { initialLayout, initialActId = '
     }
     let record = ambientRecord;
     if (!record) {
-      const animated = layout.filter(item => item.frameAnimEnabled);
+      const animated = layout.filter(item => item.frameAnimEnabled && !pendingEntries.has(item.id));
       if (!animated.length) return;
       record = records.get(animated[ambientIndex % animated.length].id);
     }
@@ -909,7 +915,7 @@ export function createEditableTextLayer(cover, { initialLayout, initialActId = '
     };
   }
 
-  function setActLayout(actId, nextLayout, { fallbackToDefaults = false } = {}) {
+  function setActLayout(actId, nextLayout, { fallbackToDefaults = false, instant = true } = {}) {
     const nextId = String(actId);
     if (interaction) finishInteraction(null, true);
     stopEditing();
@@ -931,9 +937,84 @@ export function createEditableTextLayer(cover, { initialLayout, initialActId = '
     undoStack = history.undoStack;
     redoStack = history.redoStack;
 
-    layout = loadTextLayout(nextLayout, { fallbackToDefaults });
+    const animate = !instant && !reducedMotion.matches;
+    const nextItems = loadTextLayout(nextLayout, { fallbackToDefaults });
+    const outgoing = new Set(records.values());
+    const retained = new Map();
+    for (const item of nextItems) {
+      const record = records.get(item.id);
+      if (record?.item.kind !== item.kind) continue;
+      retained.set(item.id, record);
+      outgoing.delete(record);
+    }
+    // Existing act copies can have new IDs for the same text. Reuse those boxes too.
+    for (const item of nextItems) {
+      if (retained.has(item.id)) continue;
+      const record = [...outgoing].find(previous => previous.item.kind === item.kind && previous.item.text === item.text);
+      if (!record) continue;
+      retained.set(item.id, record);
+      outgoing.delete(record);
+    }
+
+    for (const box of exitingBoxes) box.remove();
+    exitingBoxes.clear();
+    const fades = [];
+    for (const { box } of outgoing) {
+      if (!animate || box.classList.contains('is-act-text-hidden')) {
+        box.remove();
+        continue;
+      }
+      box.inert = true;
+      box.removeAttribute('id');
+      delete box.dataset.textId;
+      box.classList.add('is-act-text-hidden');
+      const fade = box.getAnimations().find(animation => animation.transitionProperty === 'opacity');
+      if (!fade) {
+        box.remove();
+        continue;
+      }
+      exitingBoxes.add(box);
+      const remove = () => {
+        box.remove();
+        exitingBoxes.delete(box);
+      };
+      fades.push(fade.finished.then(remove, remove));
+    }
+
+    const incoming = new Set();
+    records.clear();
+    for (const item of nextItems) {
+      const record = retained.get(item.id);
+      if (!instant && (!record || record.box.classList.contains('is-act-text-hidden'))) incoming.add(item.id);
+      if (!record) continue;
+      record.box.id = `editable-${item.id}`;
+      record.box.dataset.textId = item.id;
+      records.set(item.id, record);
+    }
+    pendingEntries = incoming;
+    layout = nextItems;
+    if (instant) cover.classList.add('is-act-text-cut');
     renderLayout();
+    if (instant) {
+      void cover.offsetWidth;
+      cover.classList.remove('is-act-text-cut');
+    }
     notify();
+
+    if (!incoming.size) return null;
+    const reveal = () => {
+      if (pendingEntries !== incoming) return;
+      // Commit the hidden style before starting the incoming transition.
+      void cover.offsetWidth;
+      for (const id of incoming) {
+        const box = records.get(id)?.box;
+        if (!box) continue;
+        box.classList.remove('is-act-text-hidden');
+        box.inert = false;
+      }
+      incoming.clear();
+    };
+    return fades.length ? () => { Promise.all(fades).then(reveal); } : reveal;
   }
 
   renderLayout();

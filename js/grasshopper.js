@@ -539,6 +539,31 @@ export async function loadGrasshopper(gameboy, sunDirection, existingAssets = nu
     tapArm: 'R', // 'R' (camera-side arm) or 'L' (far-side arm)
     antennaExcite: 0,
   };
+  let idle = false;
+  let idleBlend = 0;
+  let lastElapsed = 0;
+
+  function setMode(mode, { instant = false } = {}) {
+    const nextIdle = mode === 'idle';
+    if (idle === nextIdle && !instant) return;
+    idle = nextIdle;
+    animState.tapActive = false;
+    animState.tapFired = false;
+    animState.antennaExcite = 0;
+    animState.nextTapIn = 2.2;
+    animState.nextHeadGlanceIn = 1.6;
+    animState.headTargetPitch = idle ? 0.22 : basePose.headPitch;
+    animState.headTargetYaw = basePose.headYaw;
+    animState.headTargetRoll = basePose.headRoll;
+    if (instant) {
+      idleBlend = idle ? 1 : 0;
+      animState.headCurPitch = animState.headTargetPitch;
+      animState.headCurYaw = animState.headTargetYaw;
+      animState.headCurRoll = animState.headTargetRoll;
+      update(0, lastElapsed);
+      rigRoot.updateMatrixWorld(true);
+    }
+  }
 
   function scheduleNextTap() {
     // Strictly 2.5 to 4.0 seconds random interval per design spec
@@ -546,7 +571,7 @@ export async function loadGrasshopper(gameboy, sunDirection, existingAssets = nu
   }
 
   function triggerTap(preferredBtn = null) {
-    if (animState.tapActive) return;
+    if (idle || animState.tapActive) return;
     animState.tapActive = true;
     animState.tapElapsed = 0;
     animState.tapFired = false;
@@ -558,6 +583,8 @@ export async function loadGrasshopper(gameboy, sunDirection, existingAssets = nu
   }
 
   function update(dt, elapsed) {
+    lastElapsed = elapsed;
+    idleBlend = damp(idleBlend, idle ? 1 : 0, 7, dt);
     dampPropTransform(propCurrent, propTarget, 6.5, dt);
     applyPropTransformNow();
 
@@ -572,20 +599,21 @@ export async function loadGrasshopper(gameboy, sunDirection, existingAssets = nu
     const bodyScaleXZ = 1.0 - breath * 0.006;
 
     // 2. Occasional natural head turns & curious tilts (gazing between LCD & buttons)
-    animState.nextHeadGlanceIn -= dt;
-    if (animState.nextHeadGlanceIn <= 0 && !animState.tapActive) {
-      animState.nextHeadGlanceIn = 2.4 + Math.random() * 2.8;
-      // Gently explore the Game Boy screen area or give a curious little head tilt
-      animState.headTargetYaw = basePose.headYaw + (Math.random() - 0.45) * 0.28;
-      animState.headTargetPitch = basePose.headPitch + (Math.random() - 0.5) * 0.16;
-      animState.headTargetRoll = basePose.headRoll + (Math.random() - 0.5) * 0.22;
-    }
+    if (!idle) {
+      animState.nextHeadGlanceIn -= dt;
+      if (animState.nextHeadGlanceIn <= 0 && !animState.tapActive) {
+        animState.nextHeadGlanceIn = 2.4 + Math.random() * 2.8;
+        animState.headTargetYaw = basePose.headYaw + (Math.random() - 0.45) * 0.28;
+        animState.headTargetPitch = basePose.headPitch + (Math.random() - 0.5) * 0.16;
+        animState.headTargetRoll = basePose.headRoll + (Math.random() - 0.5) * 0.22;
+      }
 
-    // 3. Button-Press Animation Sequence (every 2.5 ~ 4.0 seconds!)
-    animState.nextTapIn -= dt;
-    if (animState.nextTapIn <= 0 && !animState.tapActive) {
-      triggerTap();
-      scheduleNextTap();
+      // Button-press animation sequence (every 2.5 ~ 4.0 seconds)
+      animState.nextTapIn -= dt;
+      if (animState.nextTapIn <= 0 && !animState.tapActive) {
+        triggerTap();
+        scheduleNextTap();
+      }
     }
 
     let tapLiftL = 0;
@@ -695,12 +723,12 @@ export async function loadGrasshopper(gameboy, sunDirection, existingAssets = nu
     const idleFingerR = Math.sin(elapsed * 3.1 + 1.8) * 0.035;
 
     frontLegLPivot.group.rotation.set(
-      basePose.frontLPitch + idleFingerL + tapLiftL - tapReachL * 0.85,
+      basePose.frontLPitch + idleFingerL + idleBlend * 0.20 + tapLiftL - tapReachL * 0.85,
       basePose.frontLYaw - tapReachL * 0.35,
       basePose.frontLZ + tapReachL * 0.25
     );
     frontLegRPivot.group.rotation.set(
-      basePose.frontRPitch + idleFingerR + tapLiftR - tapReachR * 0.9,
+      basePose.frontRPitch + idleFingerR + idleBlend * 0.20 + tapLiftR - tapReachR * 0.9,
       basePose.frontRYaw + tapReachR * 0.38,
       basePose.frontRZ - tapReachR * 0.22
     );
@@ -708,6 +736,7 @@ export async function loadGrasshopper(gameboy, sunDirection, existingAssets = nu
 
   // Brief curious sideways glance when the two book-carrying buddies dash past
   function glanceLeft(duration = 1.6) {
+    if (idle) return;
     animState.headTargetYaw = basePose.headYaw + 0.58;
     animState.headTargetPitch = basePose.headPitch - 0.12;
     animState.headTargetRoll = basePose.headRoll + 0.14;
@@ -719,6 +748,7 @@ export async function loadGrasshopper(gameboy, sunDirection, existingAssets = nu
     group: rigRoot,
     assets,
     worldScale,
+    setMode,
     setPropTransform,
     getPropTransform: () => ({ ...propTarget }),
     triggerTap,

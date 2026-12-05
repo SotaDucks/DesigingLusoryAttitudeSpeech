@@ -5,7 +5,7 @@ import { createRng } from './utils.js';
 
 const BOARD_WIDTH = 0.226;
 const BOARD_HEIGHT = 0.158;
-const SIGNAL_LOSS_SECONDS = 0.3;
+export const SIGNAL_LOSS_SECONDS = 0.3;
 
 function createPaintedFace() {
   const canvas = document.createElement('canvas');
@@ -95,16 +95,27 @@ function createTitledFrame(image, { title, pixelArt, background, accent, ink }) 
   return new THREE.CanvasTexture(canvas);
 }
 
-function createDisplayFace(screenshot, { width, height, curved = false }) {
+export function createDisplayFace(screenshot, {
+  width,
+  height,
+  curved = false,
+  imageAspect = screenshot.image.width / screenshot.image.height,
+  verticalMargin = 0,
+  clipInset = new THREE.Vector2(),
+}) {
   screenshot.colorSpace = THREE.SRGBColorSpace;
   screenshot.magFilter = curved ? THREE.NearestFilter : THREE.LinearFilter;
   const screenSize = new THREE.Vector2(curved ? 0.96 : 1, curved ? 0.94 : 1);
-  const screenAspect = width * screenSize.x / (height * screenSize.y);
-  const aspectRatio = screenshot.image.width / screenshot.image.height / screenAspect;
+  const screenAspect = width * screenSize.x / (height * screenSize.y * (1 - 2 * verticalMargin));
+  const aspectRatio = imageAspect / screenAspect;
   const uvScale = new THREE.Vector2(Math.max(1, 1 / aspectRatio), Math.max(1, aspectRatio));
   return new THREE.ShaderMaterial({
     uniforms: {
       uScreenshot: { value: screenshot },
+      uVerticalMargin: { value: verticalMargin },
+      uClipInset: { value: clipInset },
+      uVideo: { value: screenshot.isVideoTexture === true },
+      uShowPicture: { value: true },
       uScreenSize: { value: screenSize },
       uImageScale: { value: uvScale.multiplyScalar(curved ? 0.54 : 0.5) },
       uCurved: { value: curved },
@@ -121,9 +132,9 @@ function createDisplayFace(screenshot, { width, height, curved = false }) {
     `,
     fragmentShader: /* glsl */ `
       uniform sampler2D uScreenshot;
-      uniform vec2 uScreenSize, uImageScale;
-      uniform bool uCurved;
-      uniform float uElapsed, uSignalAge, uSignalLoss;
+      uniform vec2 uScreenSize, uImageScale, uClipInset;
+      uniform bool uCurved, uVideo, uShowPicture;
+      uniform float uElapsed, uSignalAge, uSignalLoss, uVerticalMargin;
       varying vec2 vUv;
 
       float hash(vec2 p) {
@@ -131,7 +142,13 @@ function createDisplayFace(screenshot, { width, height, curved = false }) {
       }
 
       void main() {
-        vec2 tube = (vUv * 2.0 - 1.0) / uScreenSize;
+        if (any(lessThan(min(vUv, 1.0 - vUv), uClipInset))) {
+          gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+          return;
+        }
+        float pictureHeight = 1.0 - 2.0 * uVerticalMargin;
+        vec2 pictureUv = vec2(vUv.x, (vUv.y - uVerticalMargin) / pictureHeight);
+        vec2 tube = (pictureUv * 2.0 - 1.0) / uScreenSize;
         vec2 raster = uCurved ? tube * (1.0 + 0.044 * dot(tube, tube)) : tube;
         vec2 uv = raster * uImageScale + 0.5;
         vec2 overscan = min(uv, 1.0 - uv);
@@ -159,9 +176,16 @@ function createDisplayFace(screenshot, { width, height, curved = false }) {
           picture = mix(vec3(0.033, 0.036, 0.040), picture * 1.44, inside);
           picture += (grain * 0.018 * lockIn + 0.014) * tracking;
         } else {
-          picture = mix(vec3(0.012, 0.017, 0.023), texture2D(uScreenshot, uv).rgb * 1.16, inside);
-          float reflection = 0.036 * smoothstep(0.69, 0.73, vUv.y + vUv.x * 0.27);
-          picture += vec3(0.78, 0.91, 1.0) * reflection * vUv.y;
+          picture = uVideo ? vec3(0.0) : vec3(0.012, 0.017, 0.023);
+          if (uShowPicture) {
+            vec4 sampleColor = texture2D(uScreenshot, uv);
+            if (uVideo) sampleColor = sRGBTransferEOTF(sampleColor);
+            picture = mix(picture, sampleColor.rgb * 1.16, inside);
+          }
+          if (!uVideo) {
+            float reflection = 0.036 * smoothstep(0.69, 0.73, vUv.y + vUv.x * 0.27);
+            picture += vec3(0.78, 0.91, 1.0) * reflection * vUv.y;
+          }
         }
 
         if (uCurved) {
@@ -482,10 +506,8 @@ export async function createProtestSign() {
 
   function setFace(mode, { instant = false } = {}) {
     const nextMode = displays[mode] ? mode : 'painted';
-    if (nextMode === visibleMode && signalAge >= 1) {
-      targetMode = nextMode;
-      return;
-    }
+    // Adjacent acts can share a display. Stepping continues its animation, while jumping resets it.
+    if (!instant && nextMode === targetMode) return;
     targetMode = nextMode;
     signalStartedAt = null;
     signalAge = instant || targetMode === 'painted' ? 1 : 0;
@@ -532,10 +554,36 @@ export async function createProtestSign() {
     }
   }
 
-  return { group: sign, setFace, update };
+  function clonePlacard(mode) {
+    const source = mode === 'lingoLegend' ? modern?.panel : mode === 'iphone' ? iphone?.panel : board;
+    if (!source) return null;
+    const panel = source.clone(true);
+    panel.position.set(0, 0, 0);
+    panel.visible = true;
+    panel.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      mesh.raycast = visibilityCheckedRaycast;
+      if (Array.isArray(mesh.material)) {
+        mesh.material = [...mesh.material];
+        mesh.material[4] = crt?.clone() ?? face;
+      } else if (mesh.material.isShaderMaterial) {
+        mesh.material = mesh.material.clone();
+      }
+      const display = Array.isArray(mesh.material) ? mesh.material[4] : mesh.material;
+      if (display.uniforms?.uSignalAge) display.uniforms.uSignalAge.value = 1;
+      if (display.uniforms?.uSlide) display.uniforms.uSlide.value = 0;
+    });
+    const stake = handle.clone();
+    const stakeLength = handle.geometry.parameters.height;
+    stake.position.sub(source.position);
+    stake.raycast = visibilityCheckedRaycast;
+    return { panel, stake, stakeLength };
+  }
+
+  return { group: sign, setFace, update, clonePlacard };
 }
 
-function createBogostPosterTexture() {
+function createBogostPosterTexture({ blank = false } = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
   canvas.height = 720;
@@ -560,6 +608,22 @@ function createBogostPosterTexture() {
   ctx.lineWidth = 3;
   ctx.strokeRect(42, 42, width - 84, height - 84);
 
+  if (!blank) drawBogostPosterInk(ctx, width);
+
+  // Subtle paper grain
+  const random = createRng(2011);
+  for (let i = 0; i < 2400; i++) {
+    ctx.fillStyle = random() < 0.55 ? 'rgba(255, 250, 236, 0.20)' : 'rgba(72, 48, 26, 0.08)';
+    ctx.fillRect(random() * width, random() * height, 1 + random() * 4, 1 + random() * 2);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+function drawBogostPosterInk(ctx, width) {
   // Subtle top crimson manifesto bar
   ctx.fillStyle = '#b3281d';
   ctx.fillRect(42, 42, width - 84, 54);
@@ -602,20 +666,55 @@ function createBogostPosterTexture() {
   ctx.textAlign = 'right';
   ctx.fillText('— Bogost 2015', width - 78, 614);
 
-  // Subtle paper grain
-  const random = createRng(2011);
-  for (let i = 0; i < 2400; i++) {
-    ctx.fillStyle = random() < 0.55 ? 'rgba(255, 250, 236, 0.20)' : 'rgba(72, 48, 26, 0.08)';
-    ctx.fillRect(random() * width, random() * height, 1 + random() * 4, 1 + random() * 2);
-  }
+}
+
+async function createDarkPatternsFace(paperMap) {
+  // Crop the white margins while leaving a few source pixels around each illustration.
+  const crops = [
+    [45, 49, 219, 131],
+    [35, 20, 212, 195],
+    [30, 44, 221, 152],
+    [51, 76, 206, 95],
+    [59, 42, 185, 128],
+  ];
+  const loader = new THREE.ImageLoader();
+  const figures = await Promise.allSettled(crops.map((_, index) => {
+    const url = new URL(`../assets/protest-sign/dark-patterns/figure-${index + 1}.png`, import.meta.url);
+    return loader.loadAsync(url.href);
+  }));
+
+  const canvas = document.createElement('canvas');
+  const { width, height } = paperMap.image;
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(paperMap.image, 0, 0);
+  ctx.globalCompositeOperation = 'multiply';
+
+  // One row below the editable definition and citation, in the board's own texture space.
+  const left = width * 0.082;
+  const cellWidth = width * 0.816 / figures.length;
+  const centerY = height * 0.665;
+  const figureWidth = cellWidth - width * 0.018;
+  figures.forEach((result, index) => {
+    if (result.status === 'rejected') {
+      console.warn(`Could not load Dark Patterns figure ${index + 1}:`, result.reason);
+      return;
+    }
+    const [sx, sy, sw, sh] = crops[index];
+    const figureHeight = figureWidth * sh / sw;
+    const centerX = left + (index + 0.5) * cellWidth;
+    ctx.drawImage(result.value, sx, sy, sw, sh,
+      centerX - figureWidth / 2, centerY - figureHeight / 2, figureWidth, figureHeight);
+  });
 
   const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  texture.colorSpace = paperMap.colorSpace;
+  texture.anisotropy = paperMap.anisotropy;
   return texture;
 }
 
-export function createBogostSign() {
+export async function createBogostSign() {
   const sign = new THREE.Group();
   sign.name = 'Act10BogostSign';
   sign.visible = false;
@@ -639,6 +738,33 @@ export function createBogostSign() {
   board.position.set(-0.068, 0.185, 0.009);
   board.castShadow = true;
 
+  const blankMap = createBogostPosterTexture({ blank: true });
+  const darkPatternsMap = await createDarkPatternsFace(blankMap);
+  const canvas = document.createElement('canvas');
+  const { width, height } = map.image;
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  const wipeMap = new THREE.CanvasTexture(canvas);
+  wipeMap.colorSpace = THREE.SRGBColorSpace;
+  wipeMap.anisotropy = map.anisotropy;
+
+  const eraser = new THREE.Group();
+  eraser.name = 'BogostBoardEraser';
+  eraser.visible = false;
+  const felt = new THREE.Mesh(
+    new RoundedBoxGeometry(0.037, 0.068, 0.008, 2, 0.003),
+    new THREE.MeshStandardMaterial({ color: '#303432', roughness: 0.94 }),
+  );
+  const grip = new THREE.Mesh(
+    new RoundedBoxGeometry(0.039, 0.070, 0.016, 2, 0.005),
+    new THREE.MeshStandardMaterial({ color: '#b4804f', roughness: 0.76 }),
+  );
+  grip.position.z = 0.011;
+  grip.castShadow = true;
+  eraser.add(felt, grip);
+  board.add(eraser);
+
   const handle = new THREE.Mesh(
     new RoundedBoxGeometry(0.012, 0.160, 0.012, 2, 0.0025),
     new THREE.MeshStandardMaterial({ color: '#a87545', roughness: 0.86 }),
@@ -654,7 +780,72 @@ export function createBogostSign() {
     mesh.raycast = visibilityCheckedRaycast;
   });
 
-  return { group: sign };
+  const eraseDuration = 0.76;
+  const revealDuration = 0.18;
+  const transitionDuration = eraseDuration + revealDuration;
+  let transitionTime = 0;
+  let target = 0;
+
+  function renderFace() {
+    eraser.visible = transitionTime > 0 && transitionTime < eraseDuration;
+    if (transitionTime === 0 || transitionTime === transitionDuration) {
+      face.map = face.emissiveMap = transitionTime === 0 ? map : darkPatternsMap;
+      return;
+    }
+
+    face.map = face.emissiveMap = wipeMap;
+    wipeMap.needsUpdate = true;
+    if (!eraser.visible) {
+      const reveal = (transitionTime - eraseDuration) / revealDuration;
+      ctx.drawImage(blankMap.image, 0, 0);
+      ctx.save();
+      ctx.globalAlpha = THREE.MathUtils.smoothstep(reveal, 0, 1);
+      ctx.drawImage(darkPatternsMap.image, 0, 0);
+      ctx.restore();
+      return;
+    }
+
+    const progress = transitionTime / eraseDuration;
+    const margin = 42;
+    const span = width - 2 * margin;
+    const rowHeight = (height - 2 * margin) / 3;
+    const pass = Math.min(2, Math.floor(progress * 3));
+    const phase = progress * 3 - pass;
+    const sweep = THREE.MathUtils.smoothstep(phase, 0.02, 0.83);
+    const backwards = pass % 2 === 1;
+    const edge = span * sweep;
+    const x = margin + (backwards ? span - edge : edge);
+    const turn = pass < 2 ? THREE.MathUtils.smoothstep(phase, 0.83, 1) : 0;
+    const y = margin + (pass + 0.5 + turn) * rowHeight;
+
+    ctx.drawImage(map.image, 0, 0);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, width, margin + pass * rowHeight);
+    ctx.rect(backwards ? width - margin - edge : margin, margin + pass * rowHeight, edge, rowHeight + 1);
+    ctx.clip();
+    ctx.drawImage(blankMap.image, 0, 0);
+    ctx.restore();
+    const lift = Math.sin(Math.PI * turn) * 0.006;
+    eraser.position.set((x / width - 0.5) * boardW, (0.5 - y / height) * boardH, 0.010 + lift);
+    eraser.rotation.z = Math.sin(phase * Math.PI) * (backwards ? -0.14 : 0.14);
+  }
+
+  function setFace(mode, { instant = false } = {}) {
+    target = mode === 'darkPatterns' ? transitionDuration : 0;
+    if (instant || !mode) {
+      transitionTime = target;
+      renderFace();
+    }
+  }
+
+  function update(dt) {
+    if (dt <= 0 || transitionTime === target) return;
+    transitionTime = target > transitionTime ? Math.min(target, transitionTime + dt) : Math.max(target, transitionTime - dt);
+    renderFace();
+  }
+
+  return { group: sign, setFace, update };
 }
 
 function createBogostMaskTexture(faceImage) {

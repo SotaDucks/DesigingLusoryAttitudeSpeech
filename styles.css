@@ -83,25 +83,6 @@ body.is-loading #scene-container {
   inset: 0;
   z-index: 3;
   pointer-events: none;
-  opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1);
-  filter: blur(0px);
-  transition:
-    opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
-    filter 0.36s ease;
-  will-change: opacity, transform, filter;
-}
-
-.cover-overlay.is-act-switching {
-  opacity: 0;
-  transform: translate3d(0, -14px, 0) scale(0.985);
-  filter: blur(6px);
-  pointer-events: none;
-}
-
-.cover-overlay.is-act-switching .editable-text-box {
-  pointer-events: none;
 }
 
 .act-badge {
@@ -212,7 +193,28 @@ body.is-manipulating-text {
   width: max-content;
   min-width: 18px;
   max-width: 90cqw;
-  transition: box-shadow 0.16s ease;
+  transition:
+    box-shadow 0.16s ease,
+    opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.36s ease;
+}
+
+.editable-text-box.is-act-text-hidden {
+  opacity: 0;
+  transform: translate3d(0, -14px, 0) scale(0.985);
+  filter: blur(6px);
+  pointer-events: none;
+}
+
+.cover-overlay.is-act-text-cut .editable-text-box {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .editable-text-box {
+    transition: box-shadow 0.16s ease;
+  }
 }
 
 .editable-text-box:hover:not(.is-selected) {

@@ -1,0 +1,136 @@
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { createMeadowVideoTablet } from './meadow-video-tablet.js';
+import { visibilityCheckedRaycast } from './prop-transforms.js';
+import { createRng } from './utils.js';
+
+const WIDTH = 1.78;
+const HEIGHT = 1.10;
+const STAKE_LENGTH = 1.16;
+
+function drawSkull(ctx) {
+  ctx.save();
+  ctx.translate(512, 222);
+  ctx.fillStyle = '#211e19';
+  ctx.strokeStyle = '#211e19';
+  ctx.lineWidth = 22;
+  ctx.lineCap = 'round';
+  for (const angle of [-0.46, 0.46]) {
+    ctx.save();
+    ctx.rotate(angle);
+    ctx.beginPath();
+    ctx.moveTo(-124, 57);
+    ctx.lineTo(124, 57);
+    ctx.stroke();
+    for (const x of [-129, 129]) {
+      for (const y of [47, 67]) {
+        ctx.beginPath();
+        ctx.arc(x, y, 13, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(-49, 17);
+  ctx.bezierCurveTo(-103, -4, -108, -106, -48, -134);
+  ctx.bezierCurveTo(-19, -148, 19, -148, 48, -134);
+  ctx.bezierCurveTo(108, -106, 103, -4, 49, 17);
+  ctx.lineTo(39, 63);
+  ctx.quadraticCurveTo(0, 77, -39, 63);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#eab340';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(side * 40, -46, 23, 18, side * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.moveTo(0, -21);
+  ctx.lineTo(10, -1);
+  ctx.lineTo(-10, -1);
+  ctx.closePath();
+  ctx.fill();
+  for (const x of [-24, -8, 8, 24]) ctx.fillRect(x - 3, 45, 6, 21);
+  ctx.restore();
+}
+
+function createFaceTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 632;
+  const ctx = canvas.getContext('2d');
+  const paint = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+  paint.addColorStop(0, '#edbd54');
+  paint.addColorStop(1, '#c88922');
+  ctx.fillStyle = paint;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const rng = createRng(1518);
+  for (let i = 0; i < 1350; i++) {
+    ctx.fillStyle = i % 3 === 0 ? '#62461d26' : '#fff5c218';
+    ctx.fillRect(rng() * 1024, rng() * 632, 1 + rng() * 10, 1 + rng() * 4);
+  }
+  ctx.strokeStyle = '#222019';
+  ctx.lineWidth = 22;
+  ctx.strokeRect(32, 32, 960, 568);
+  drawSkull(ctx);
+
+  ctx.fillStyle = '#242017';
+  ctx.fillRect(43, 386, 938, 168);
+  ctx.fillStyle = '#ffe2a0';
+  ctx.font = 'bold 110px Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Lusory attitude', 512, 477, 884);
+
+  ctx.fillStyle = '#52412c';
+  for (const x of [67, 957]) {
+    for (const y of [65, 566]) {
+      ctx.beginPath();
+      ctx.arc(x, y, 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+export function createMeadowWarningSign() {
+  const map = createFaceTexture();
+  const edge = new THREE.MeshStandardMaterial({ color: '#3d362c', roughness: 0.83, metalness: 0.24 });
+  const face = new THREE.MeshStandardMaterial({
+    map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.42, roughness: 0.86,
+  });
+  const printedPanel = new THREE.Mesh(
+    new RoundedBoxGeometry(WIDTH, HEIGHT, 0.072, 3, 0.025),
+    [edge, edge, edge, edge, face, edge],
+  );
+  printedPanel.name = 'LusoryAttitudeWarningPanel';
+  const tablet = createMeadowVideoTablet(WIDTH, HEIGHT);
+  const panel = new THREE.Group();
+  panel.add(printedPanel, tablet.group);
+  const stake = new THREE.Mesh(
+    new RoundedBoxGeometry(0.105, STAKE_LENGTH, 0.095, 2, 0.013),
+    new THREE.MeshStandardMaterial({ color: '#877250', roughness: 0.96 }),
+  );
+  stake.name = 'LusoryAttitudeWarningStake';
+  stake.position.set(0, -0.19 - STAKE_LENGTH / 2, -0.033);
+  for (const mesh of [printedPanel, stake]) {
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.raycast = visibilityCheckedRaycast;
+  }
+  return {
+    panel, stake, stakeLength: STAKE_LENGTH,
+    setTablet(active, options) {
+      printedPanel.visible = !active;
+      tablet.setActive(active, options);
+    },
+    updateTablet: tablet.update,
+  };
+}

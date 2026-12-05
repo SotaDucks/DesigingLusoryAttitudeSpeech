@@ -7,6 +7,8 @@ import { createEnvironment } from './environment.js';
 import { createGameBoy } from './gameboy.js';
 import { loadGrasshopper } from './grasshopper.js';
 import { LAND_PAL, LAND_U, SHADOW_LAYER, bakeLandTextures, srgbVec3 } from './land-core.js';
+import { INNER_MEADOW_CIRCLE, MEADOW_CIRCLE, MEADOW_CRANE_DURATION, createMeadowCircleAct } from './meadow-circle-act.js';
+import { MEADOW_PLACARDS, createMeadowPlacards } from './meadow-placards.js';
 import { createTiltShiftPost } from './postprocess.js';
 import { openPresentationStore } from './presentation-store.js';
 import { createPropGizmo } from './prop-gizmo.js';
@@ -20,7 +22,7 @@ import {
 } from './prop-transforms.js';
 import { createTextPanel } from './text-panel.js';
 import { createTuningPanel } from './tuning-panel.js';
-import { damp, fbm2D, getTerrainHeight } from './utils.js';
+import { damp, fbm2D, getTerrainHeight, smoothstep } from './utils.js';
 
 // =========================================================
 // Per-Act Registry (extensible to Act 7..N with full parameter isolation)
@@ -49,8 +51,41 @@ const ACTS = [
   { id: '6', label: '第 6 幕', title: '开门大笑', bookMode: 'doorOpen', broccoliMode: 'hidden', lcdMode: 'game', inheritFromActId: '5', defaultSceneOverrides: { cameraYawOffset: 0.35, cameraOffsetZ: 4.75 } },
   { id: '7', label: '第 7 幕', title: '巧克力西兰花', bookMode: 'fallen', broccoliMode: 'active', lcdMode: 'game', inheritFromActId: '6', defaultSceneOverrides: { focusOffset: -2.2, focusFarPad: 1.6 } },
   { id: '8', label: '第 8 幕', title: 'Math Blaster', bookMode: 'fallen', signMode: 'mathBlaster', broccoliMode: 'active', lcdMode: 'game', inheritFromActId: '7', defaultSceneOverrides: {} },
-  { id: '9', label: '第 9 幕', title: '拼多多 iPhone', bookMode: 'fallen', signMode: 'iphone', broccoliMode: 'active', lcdMode: 'game', inheritFromActId: '8', defaultSceneOverrides: {} },
-  { id: '10', label: '第 10 幕', title: 'Bogost 批判', bookMode: 'fallen', signMode: 'iphone', rightSignMode: 'bogost', broccoliMode: 'hopOutRight', lcdMode: 'game', inheritFromActId: '9', defaultSceneOverrides: {} },
+  { id: '9', label: '第 9 幕', title: 'Lingo Legend', bookMode: 'fallen', signMode: 'lingoLegend', broccoliMode: 'active', lcdMode: 'game', inheritFromActId: '8', defaultSceneOverrides: {} },
+  { id: '10', label: '第 10 幕', title: '拼多多 iPhone', bookMode: 'fallen', signMode: 'iphone', broccoliMode: 'active', lcdMode: 'game', inheritFromActId: '9', defaultSceneOverrides: {} },
+  { id: '11', label: '第 11 幕', title: 'Bogost 批判', bookMode: 'fallen', signMode: 'iphone', rightSignMode: 'bogost', broccoliMode: 'hopOutRight', lcdMode: 'game', inheritFromActId: '10', defaultSceneOverrides: {} },
+  { id: '12', label: '第 12 幕', title: 'Dark Patterns', bookMode: 'fallen', signMode: 'iphone', rightSignMode: 'darkPatterns', broccoliMode: 'hopOutRight', lcdMode: 'game', inheritFromActId: '11', defaultSceneOverrides: {} },
+  {
+    id: '13', label: '第 13 幕', title: '应用游戏中的严肃性', bookMode: 'fallen',
+    grasshopperMode: 'idle', meadowCircle: true, placardMode: 'drop', broccoliMode: 'hidden', lcdMode: 'game',
+    inheritFromActId: '12',
+    defaultSceneOverrides: {
+      cameraOffsetX: -4.10, cameraOffsetY: 16.83, cameraOffsetZ: -2.22,
+      cameraYawOffset: 0.24, cameraPitchOffset: -1.1175, cameraFov: 33,
+      cameraNoise: 0.10, parallaxStrength: 0.08, dofEnabled: false, vignette: 0.10,
+      grassMidColor: '#3b531d', grassTipAColor: '#91b564', grassTipBColor: '#386b42',
+      sunColor: '#a5b77d', fogDensity: 0.007,
+      treesVisible: false, rocksVisible: false, scrimOpacity: 0,
+    },
+  },
+  {
+    id: '14', label: '第 14 幕', title: '展板周围的小麦田圈', bookMode: 'fallen',
+    grasshopperMode: 'idle', meadowCircle: true, innerMeadowCircle: true, placardMode: 'planted',
+    broccoliMode: 'hidden', lcdMode: 'game', inheritFromActId: '13', inheritLayoutAndProps: true,
+    defaultSceneOverrides: {},
+  },
+  {
+    id: '15', label: '第 15 幕', title: 'Lusory attitude', bookMode: 'fallen',
+    grasshopperMode: 'idle', meadowCircle: true, innerMeadowCircle: true, placardMode: 'planted',
+    warningPlacard: 'printed', broccoliMode: 'hidden', lcdMode: 'game',
+    inheritFromActId: '14', inheritLayoutAndProps: true, defaultSceneOverrides: {},
+  },
+  {
+    id: '16', label: '第 16 幕', title: 'Sea Hero Quest', bookMode: 'fallen',
+    grasshopperMode: 'idle', meadowCircle: true, innerMeadowCircle: true, placardMode: 'planted',
+    warningPlacard: 'tablet', broccoliMode: 'hidden', lcdMode: 'game',
+    inheritFromActId: '15', inheritLayoutAndProps: true, defaultSceneOverrides: {},
+  },
 ];
 
 const presentation = await openPresentationStore();
@@ -64,6 +99,8 @@ let gameboyRef = null;
 let grasshopperRef = null;
 let bookAct = null;
 let broccoliAct = null;
+let meadowCircleAct = null;
+let meadowPlacards = null;
 let propGizmo = null;
 let selectedPropId = null;
 let propGizmoMode = 'translate';
@@ -74,12 +111,13 @@ let gizmoDragBeforeProps = null;
 let lastSliderHistoryMeta = null;
 let impactShake = 0;
 let snapCameraToTarget = null;
-let textSwapTimer = null;
+let startCameraTransition = null;
 let pendingBookOpenReveal = null;
 let pendingBroccoliLandReveal = null;
+let pendingPlacardTouchdownReveal = null;
 
 // =========================================================
-// Canonical 3D Prop Group Registry (All 10 Acts)
+// Canonical 3D Prop Group Registry
 // Every editable 3D actor/prop + its attachments (signs, bubbles) is grouped
 // under one semantic `id` so the user edits each logical entity as a single unit.
 // =========================================================
@@ -96,7 +134,7 @@ const PROP_GROUPS = [
   },
   {
     id: 'playerGrasshopper',
-    getLabel: () => '玩游戏机蚂蚱',
+    getLabel: actDef => (actDef.grasshopperMode === 'idle' ? '游戏机旁的待机蚂蚱' : '玩游戏机蚂蚱'),
     isActiveInAct: () => Boolean(grasshopperRef),
     getObject: () => grasshopperRef?.group ?? null,
     getGizmoOrigin: (obj, tx, out) => {
@@ -118,7 +156,7 @@ const PROP_GROUPS = [
   },
   {
     id: 'carrierL',
-    getLabel: actDef => (actDef.bookMode === 'fallen' ? '左蚂蚱（含举牌）' : '左搬运蚂蚱'),
+    getLabel: actDef => (actDef.grasshopperMode === 'idle' ? '左待机蚂蚱' : actDef.bookMode === 'fallen' ? '左蚂蚱（含举牌）' : '左搬运蚂蚱'),
     isActiveInAct: actDef => Boolean(bookAct) && actDef.bookMode !== 'hidden',
     getObject: () => bookAct?.carrierLGroup ?? null,
     getGizmoOrigin: (obj, tx, out) => {
@@ -130,7 +168,7 @@ const PROP_GROUPS = [
   },
   {
     id: 'carrierR',
-    getLabel: actDef => (actDef.rightSignMode === 'bogost' ? '右蚂蚱（含举牌）' : '右搬运蚂蚱'),
+    getLabel: actDef => (actDef.grasshopperMode === 'idle' ? '右待机蚂蚱' : actDef.rightSignMode ? '右蚂蚱（含举牌）' : '右搬运蚂蚱'),
     isActiveInAct: actDef => Boolean(bookAct) && actDef.bookMode !== 'hidden',
     getObject: () => bookAct?.carrierRGroup ?? null,
     getGizmoOrigin: (obj, tx, out) => {
@@ -150,6 +188,13 @@ const PROP_GROUPS = [
       return obj.localToWorld(out.set(0, 0.92, 0));
     },
   },
+  ...MEADOW_PLACARDS.map(({ id, label, warning }) => ({
+    id,
+    getLabel: actDef => (warning && actDef.warningPlacard === 'tablet' ? 'Sea Hero Quest 平板' : label),
+    isActiveInAct: actDef => Boolean(actDef.placardMode && (!warning || actDef.warningPlacard) && meadowPlacards?.getObject(id)),
+    getObject: () => meadowPlacards?.getObject(id) ?? null,
+    getGizmoOrigin: (obj, tx, out) => obj.getWorldPosition(out),
+  })),
 ];
 
 function getPropGroupDef(groupId) {
@@ -169,6 +214,7 @@ function applyAllPropOverrides(propsMap, { instant = false } = {}) {
   grasshopperRef?.setPropTransform(propsMap.playerGrasshopper, { instant });
   bookAct?.setProps(propsMap, { instant });
   broccoliAct?.setPropTransform(propsMap.broccoli, { instant });
+  meadowPlacards?.setProps(propsMap, { instant });
 }
 
 function applyActControllers(actDef, { instant = false, props = currentActProps } = {}) {
@@ -177,14 +223,18 @@ function applyActControllers(actDef, { instant = false, props = currentActProps 
   }
   gameboyRef?.setPropTransform(props.gameboy, { instant });
   grasshopperRef?.setPropTransform(props.playerGrasshopper, { instant });
+  grasshopperRef?.setMode(actDef.grasshopperMode, { instant });
   gameboyRef?.setScreenMode(actDef.lcdMode, { instant });
   bookAct?.setMode(actDef.bookMode, {
     instant,
     signMode: actDef.signMode,
     rightSignMode: actDef.rightSignMode,
+    grasshopperMode: actDef.grasshopperMode,
     props,
   });
   broccoliAct?.setMode(actDef.broccoliMode, { instant, props: props.broccoli });
+  meadowCircleAct?.setMode(actDef.meadowCircle, { instant, inner: actDef.innerMeadowCircle });
+  meadowPlacards?.setMode(actDef.placardMode, { instant, props, warning: actDef.warningPlacard });
 }
 
 function getActBaseScene(actDef, fallbackScene) {
@@ -199,9 +249,11 @@ function getActBaseScene(actDef, fallbackScene) {
 
 function getActDefaults(actDef, fallbackScene) {
   const baseScene = getActBaseScene(actDef, fallbackScene);
+  const inherited = actDef.inheritLayoutAndProps ? presentation.getAct(actDef.inheritFromActId) : null;
   return {
     scene: { ...baseScene, ...actDef.defaultSceneOverrides },
-    textLayout: actDef.id === '1' ? undefined : [],
+    textLayout: inherited?.textLayout ?? (actDef.id === '1' ? undefined : []),
+    props: inherited?.props,
   };
 }
 
@@ -211,7 +263,7 @@ function getActSavedOrDefault(actDef, fallbackScene) {
   return {
     scene: saved.scene ?? defaults.scene,
     textLayout: saved.textLayout ?? defaults.textLayout,
-    props: sanitizeActProps(saved.props),
+    props: sanitizeActProps(saved.props ?? defaults.props),
     sceneDefaults: defaults.scene,
   };
 }
@@ -457,7 +509,7 @@ function setActIndex(nextIndex, { instant = false } = {}) {
   if (tuningPanel.isRoaming()) {
     tuningPanel.setRoaming(false);
   }
-  const prevHasText = editableText.getView().items.length > 0;
+  const prevActDef = ACTS[currentActIndex];
   currentActIndex = clamped;
   const actDef = ACTS[currentActIndex];
   currentActId = actDef.id;
@@ -480,6 +532,8 @@ function setActIndex(nextIndex, { instant = false } = {}) {
   // Snap camera immediately on quick-jump; otherwise let the animation loop damp smoothly
   if (instant) {
     snapCameraToTarget?.();
+  } else {
+    startCameraTransition?.(prevActDef, actDef);
   }
 
   // Trigger act-specific 3D choreography, prop overrides & Game Boy LCD screen mode
@@ -487,62 +541,32 @@ function setActIndex(nextIndex, { instant = false } = {}) {
   syncPropEditorUI();
 
   // Transition the text layer to the target act's isolated textLayout
-  clearTimeout(textSwapTimer);
-  textSwapTimer = null;
   pendingBookOpenReveal = null;
   pendingBroccoliLandReveal = null;
-  editableText.deselectAll();
+  pendingPlacardTouchdownReveal = null;
 
-  if (instant) {
-    coverOverlay.style.transition = 'none';
-    coverOverlay.classList.remove('is-act-switching');
-    editableText.setActLayout(actDef.id, nextData.textLayout, {
-      fallbackToDefaults: actDef.id === '1',
-    });
-    void coverOverlay.offsetWidth;
-    coverOverlay.style.transition = '';
-    return;
-  }
+  const revealTargetText = editableText.setActLayout(actDef.id, nextData.textLayout, {
+    instant,
+    fallbackToDefaults: actDef.id === '1',
+  });
+  if (!revealTargetText) return;
 
   const waitForBookOpen = actDef.bookMode === 'open' || actDef.bookMode === 'doorOpen';
   const waitForBroccoliLand = actDef.broccoliMode === 'active';
 
-  const revealTargetText = () => {
-    editableText.setActLayout(actDef.id, nextData.textLayout, {
-      fallbackToDefaults: actDef.id === '1',
-    });
-    requestAnimationFrame(() => {
-      coverOverlay.classList.remove('is-act-switching');
-    });
-  };
-
-  const applyTargetText = () => {
-    textSwapTimer = null;
-    if (waitForBookOpen && bookAct && !bookAct.isOpen()) {
-      // Clear previous act's text while waiting so nothing flashes before the book opens
-      editableText.setActLayout(actDef.id, [], { fallbackToDefaults: false });
-      pendingBookOpenReveal = revealTargetText;
-      return;
-    }
-    if (waitForBroccoliLand && broccoliAct && !broccoliAct.hasLanded()) {
-      editableText.setActLayout(actDef.id, [], { fallbackToDefaults: false });
-      pendingBroccoliLandReveal = revealTargetText;
-      return;
-    }
-    revealTargetText();
-  };
-
-  if (prevHasText) {
-    coverOverlay.classList.add('is-act-switching');
-    textSwapTimer = setTimeout(applyTargetText, 340);
-  } else {
-    // Snap overlay to hidden without transitioning 1 -> 0 so new text never flashes on entry
-    coverOverlay.style.transition = 'none';
-    coverOverlay.classList.add('is-act-switching');
-    void coverOverlay.offsetWidth;
-    coverOverlay.style.transition = '';
-    applyTargetText();
+  if (waitForBookOpen && bookAct && !bookAct.isOpen()) {
+    pendingBookOpenReveal = revealTargetText;
+    return;
   }
+  if (waitForBroccoliLand && broccoliAct && !broccoliAct.hasLanded()) {
+    pendingBroccoliLandReveal = revealTargetText;
+    return;
+  }
+  if (actDef.placardMode && meadowPlacards && !meadowPlacards.hasTouchedDown()) {
+    pendingPlacardTouchdownReveal = revealTargetText;
+    return;
+  }
+  revealTargetText();
 }
 
 window.lusoryPresentation = {
@@ -751,8 +775,13 @@ async function init() {
   const atmosphere = createAtmosphere(scene, renderer);
 
   // 5. Open-world rolling terrain, distant eroded mountains, multi-LOD GPU grass, oaks, pines & mossy stones
-  const environment = createEnvironment(landTextures);
+  const environment = createEnvironment(landTextures, MEADOW_CIRCLE, INNER_MEADOW_CIRCLE);
   scene.add(environment.group);
+
+  meadowCircleAct = createMeadowCircleAct(environment.setGrassCircleAmount, environment.setInnerGrassCircleAmount);
+  meadowCircleAct.setMode(ACTS[currentActIndex].meadowCircle, {
+    instant: true, inner: ACTS[currentActIndex].innerMeadowCircle,
+  });
 
   // 6. Classic DMG-01 Game Boy planted vertically & reclined in the right-center meadow
   const gameboy = createGameBoy();
@@ -768,6 +797,7 @@ async function init() {
     grasshopper = await loadGrasshopper(gameboy, atmosphere.sunDirection);
     grasshopperRef = grasshopper;
     grasshopper.setPropTransform(currentActProps.playerGrasshopper, { instant: true });
+    grasshopper.setMode(ACTS[currentActIndex].grasshopperMode, { instant: true });
     enableHeroShadowLayer(grasshopper.group);
     scene.add(grasshopper.group);
 
@@ -784,7 +814,15 @@ async function init() {
       instant: true,
       signMode: actDef.signMode,
       rightSignMode: actDef.rightSignMode,
+      grasshopperMode: actDef.grasshopperMode,
       props: currentActProps,
+    });
+
+    meadowPlacards = createMeadowPlacards(bookAct.clonePlacard);
+    enableHeroShadowLayer(meadowPlacards.group);
+    scene.add(meadowPlacards.group);
+    meadowPlacards.setMode(actDef.placardMode, {
+      instant: true, props: currentActProps, warning: actDef.warningPlacard,
     });
 
     // 7c. Act 7-10: Chocolate-jacketed Cool Broccoli smashing in off-camera onto the open book
@@ -861,6 +899,7 @@ async function init() {
   const baseLookDist = baseLookOffset.length();
   const baseLookYaw = Math.atan2(baseLookOffset.x, baseLookOffset.z);
   const baseLookPitch = Math.asin(THREE.MathUtils.clamp(baseLookOffset.y / baseLookDist, -1, 1));
+  const maxCameraPitch = 1.25;
 
   const cameraOffset = new THREE.Vector3(0, 0, 0);
   let cameraYawOffset = 0;
@@ -871,10 +910,11 @@ async function init() {
   let baseCameraFov = 35.0;
   let userParallaxScale = 1.0;
   let cameraNoiseStrength = 0.35;
+  let cameraCrane = null;
 
   function computeLookTargetFromOffsets(posVec, yawOff, pitchOff, outTarget) {
     const yaw = baseLookYaw + yawOff;
-    const pitch = THREE.MathUtils.clamp(baseLookPitch + pitchOff, -1.25, 1.25);
+    const pitch = THREE.MathUtils.clamp(baseLookPitch + pitchOff, -maxCameraPitch, maxCameraPitch);
     const cp = Math.cos(pitch);
     outTarget.set(
       posVec.x + cp * Math.sin(yaw) * baseLookDist,
@@ -898,6 +938,7 @@ async function init() {
   camera.lookAt(currentLookAt);
 
   snapCameraToTarget = () => {
+    cameraCrane = null;
     currentCamPos.set(
       coverCameraPosition.x + cameraOffset.x,
       coverCameraPosition.y + cameraOffset.y,
@@ -907,6 +948,20 @@ async function init() {
     camera.position.copy(currentCamPos);
     camera.lookAt(currentLookAt);
     camera.updateMatrixWorld();
+  };
+
+  startCameraTransition = (fromAct, toAct) => {
+    if (fromAct.meadowCircle && toAct.meadowCircle) return;
+    if (!fromAct.meadowCircle && !toAct.meadowCircle) {
+      cameraCrane = null;
+      return;
+    }
+    cameraCrane = {
+      intoMeadow: Boolean(toAct.meadowCircle),
+      time: 0,
+      fromPosition: currentCamPos.clone(),
+      fromDirection: currentLookAt.clone().sub(currentCamPos).normalize(),
+    };
   };
 
   // Normalized mouse coordinates [-1..1] relative to the 16:9 stage for parallax and meadow cursor parting
@@ -1123,6 +1178,7 @@ async function init() {
 
     // Live WASD (+ QE) translation & ZX/CV rotation in Roam Mode
     const isRoamingNow = tuningPanel.isRoaming();
+    if (isRoamingNow) cameraCrane = null;
     if (isRoamingNow && roamKeys.size > 0) {
       const moveFwd = (roamKeys.has('KeyW') ? 1 : 0) - (roamKeys.has('KeyS') ? 1 : 0);
       const moveRight = (roamKeys.has('KeyD') ? 1 : 0) - (roamKeys.has('KeyA') ? 1 : 0);
@@ -1133,7 +1189,9 @@ async function init() {
       if (moveFwd !== 0 || moveRight !== 0 || moveUp !== 0 || turnYaw !== 0 || turnPitch !== 0) {
         const rotSpeed = (roamShift ? 1.35 : 0.72) * dt;
         const nextYaw = cameraYawOffset + turnYaw * rotSpeed;
-        const nextPitch = THREE.MathUtils.clamp(cameraPitchOffset + turnPitch * rotSpeed, -0.85, 0.85);
+        const nextPitch = THREE.MathUtils.clamp(
+          baseLookPitch + cameraPitchOffset + turnPitch * rotSpeed, -maxCameraPitch, maxCameraPitch
+        ) - baseLookPitch;
 
         // Translate WASD relative to the current rotated horizontal facing direction!
         const activeYaw = baseLookYaw + nextYaw;
@@ -1149,7 +1207,8 @@ async function init() {
           -20,
           20
         );
-        const nextY = THREE.MathUtils.clamp(cameraOffset.y + moveUp * speed * 0.85, -1.8, 8.0);
+        const maxRoamY = ACTS[currentActIndex].meadowCircle ? 20 : 8;
+        const nextY = THREE.MathUtils.clamp(cameraOffset.y + moveUp * speed * 0.85, -1.8, maxRoamY);
         const nextZ = THREE.MathUtils.clamp(
           cameraOffset.z + (roamFwdXZ.z * normFwd + roamRightXZ.z * normRight) * speed,
           -20,
@@ -1193,15 +1252,32 @@ async function init() {
     desiredTarget.x += pointer.smoothX * 0.07 + noiseTargetX;
     desiredTarget.y += pointer.smoothY * 0.045 + noiseTargetY;
 
-    const camLambda = isRoamingNow ? 14.0 : 4.6;
-    const tgtLambda = isRoamingNow ? 14.0 : 5.0;
-    currentCamPos.x = damp(currentCamPos.x, desiredPos.x, camLambda, dt);
-    currentCamPos.y = damp(currentCamPos.y, desiredPos.y, camLambda, dt);
-    currentCamPos.z = damp(currentCamPos.z, desiredPos.z, camLambda, dt);
+    if (cameraCrane) {
+      cameraCrane.time += dt;
+      const u = Math.min(1, cameraCrane.time / MEADOW_CRANE_DURATION);
+      const phase = cameraCrane.intoMeadow ? u : 1 - u;
+      const travel = smoothstep(0, 0.86, phase);
+      const lift = smoothstep(0.17, 1, phase);
+      const tilt = smoothstep(0.14, 0.96, phase);
+      const { fromPosition, fromDirection, intoMeadow } = cameraCrane;
+      currentCamPos.lerpVectors(fromPosition, desiredPos, intoMeadow ? travel : 1 - travel);
+      currentCamPos.y = THREE.MathUtils.lerp(fromPosition.y, desiredPos.y, intoMeadow ? lift : 1 - lift);
 
-    currentLookAt.x = damp(currentLookAt.x, desiredTarget.x, tgtLambda, dt);
-    currentLookAt.y = damp(currentLookAt.y, desiredTarget.y, tgtLambda, dt);
-    currentLookAt.z = damp(currentLookAt.z, desiredTarget.z, tgtLambda, dt);
+      // Interpolate the viewing direction separately from the forward travel and the rise.
+      const desiredDirection = desiredTarget.sub(desiredPos).normalize();
+      currentLookAt.lerpVectors(fromDirection, desiredDirection, intoMeadow ? tilt : 1 - tilt)
+        .normalize().multiplyScalar(baseLookDist).add(currentCamPos);
+      if (u === 1) cameraCrane = null;
+    } else {
+      const camLambda = isRoamingNow ? 14.0 : 4.6;
+      const tgtLambda = isRoamingNow ? 14.0 : 5.0;
+      currentCamPos.x = damp(currentCamPos.x, desiredPos.x, camLambda, dt);
+      currentCamPos.y = damp(currentCamPos.y, desiredPos.y, camLambda, dt);
+      currentCamPos.z = damp(currentCamPos.z, desiredPos.z, camLambda, dt);
+      currentLookAt.x = damp(currentLookAt.x, desiredTarget.x, tgtLambda, dt);
+      currentLookAt.y = damp(currentLookAt.y, desiredTarget.y, tgtLambda, dt);
+      currentLookAt.z = damp(currentLookAt.z, desiredTarget.z, tgtLambda, dt);
+    }
 
     // Subtle cinematic camera impact impulse when the broccoli slams onto the open book
     impactShake = Math.max(0, impactShake - dt * 3.1);
@@ -1223,11 +1299,19 @@ async function init() {
 
     // Update interactive diorama & open-world systems
     gameboy.update(dt, elapsed);
+    meadowCircleAct.update(dt);
+    meadowPlacards?.update(dt);
+    if (pendingPlacardTouchdownReveal && meadowPlacards?.hasTouchedDown()) {
+      const reveal = pendingPlacardTouchdownReveal;
+      pendingPlacardTouchdownReveal = null;
+      reveal();
+    }
     if (grasshopper) {
       grasshopper.update(dt, elapsed);
     }
     if (bookAct) {
-      bookAct.update(dt, elapsed);
+      const editingCarrier = selectedPropId === 'carrierL' || selectedPropId === 'carrierR';
+      bookAct.update(dt, elapsed, editingCarrier);
       environment.pushUniformA.copy(bookAct.grassPushL);
       environment.pushUniformB.copy(bookAct.grassPushR);
       if (pendingBookOpenReveal && bookAct.isOpen()) {

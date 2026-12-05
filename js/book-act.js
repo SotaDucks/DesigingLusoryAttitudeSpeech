@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createGrasshopperRig } from './grasshopper.js';
+import { MEADOW_CIRCLE, createMeadowWalk } from './meadow-circle-act.js';
 import {
   IDENTITY_PROP_TRANSFORM,
   copyPropTransform,
@@ -1762,15 +1763,19 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   // Center of the front foot in its joint's local space. The handle crosses this point.
   const protestGrip = new THREE.Vector3(-0.072, -0.071, 0.056);
 
-  const bogostSignObj = createBogostSign();
+  const [bogostSignObj, bogostMaskObj] = await Promise.all([createBogostSign(), createBogostMask()]);
   const bogostSign = bogostSignObj.group;
   carrierR.rigRoot.add(bogostSign);
   const bogostHand = carrierR.frontLegLPivot.group;
   const bogostGrip = new THREE.Vector3(0.072, -0.071, 0.056);
+  let quietSignTarget = 0;
+  let quietSign = 0;
 
-  const bogostMaskObj = await createBogostMask();
   const bogostMask = bogostMaskObj.group;
   carrierR.headPivot.group.add(bogostMask);
+  const maskRestPosition = bogostMask.position.clone();
+  const maskRestRotation = bogostMask.rotation.clone();
+  let maskDrop = 0;
 
   // Sweat bead pools in world-space (attached to Act 2 root)
   const sweatL = createSweatBeadPool(root, 2, 0.4);
@@ -1909,6 +1914,12 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   const fallenYawL = Math.atan2(fallenWatchTarget.x - fallenPosL.x, fallenWatchTarget.z - fallenPosL.z);
   const fallenYawR = Math.atan2(fallenWatchTarget.x - fallenPosR.x, fallenWatchTarget.z - fallenPosR.z);
   const bogostYawR = Math.atan2(bogostLookTarget.x - bogostPosR.x, bogostLookTarget.z - bogostPosR.z);
+  const meadowWalkL = createMeadowWalk('left');
+  const meadowWalkR = createMeadowWalk('right');
+  const meadowIdleL = meadowWalkL.home;
+  const meadowIdleR = meadowWalkR.home;
+  const meadowYawL = Math.atan2(MEADOW_CIRCLE.x - meadowIdleL.x, MEADOW_CIRCLE.z - meadowIdleL.z);
+  const meadowYawR = Math.atan2(MEADOW_CIRCLE.x - meadowIdleR.x, MEADOW_CIRCLE.z - meadowIdleR.z);
 
   // Animation state machine
   // modes: 'hidden' | 'entering' | 'holding' | 'exiting'
@@ -1979,9 +1990,17 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   const tmpP2 = new THREE.Vector3();
   const tmpP3 = new THREE.Vector3();
   const STEADY_TRANS_DUR = 0.56;
-  let steadyTransT = STEADY_TRANS_DUR;
+  const MEADOW_TRANS_DUR = 1.55;
+  let steadyTransDuration = STEADY_TRANS_DUR;
+  let steadyTransT = steadyTransDuration;
+  const carrierMoveFromL = new THREE.Vector3();
+  const carrierMoveFromR = new THREE.Vector3();
   let rightSignFrom = 0;
   let rightSignTargetAtStart = 0;
+  let idleCarrierFrom = 0;
+  let idleCarrierTarget = 0;
+  let idleCarrierBlend = 0;
+  let meadowWalkTime = 0;
   let propJogPhaseL = 0;
   let propJogPhaseR = 0;
   let lastElapsed = 0;
@@ -1991,9 +2010,15 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       copyPropTransform(propCurrent[key], propTargets[key]);
       copyPropTransform(propFrom[key], propTargets[key]);
     }
-    steadyTransT = STEADY_TRANS_DUR;
+    steadyTransT = steadyTransDuration;
     rightSignFrom = state.rightSignActive && state.openPhase === 'fallen' ? 1 : 0;
     rightSignTargetAtStart = rightSignFrom;
+    idleCarrierBlend = idleCarrierTarget;
+  }
+
+  function captureCarrierPositions() {
+    carrierMoveFromL.copy(carrierL.rigRoot.position);
+    carrierMoveFromR.copy(carrierR.rigRoot.position);
   }
 
   function setProps(propsMap, { instant = false } = {}) {
@@ -2009,11 +2034,13 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       }
     }
     if (instant) {
-      steadyTransT = STEADY_TRANS_DUR;
+      steadyTransT = steadyTransDuration;
       if (state.mode !== 'hidden') {
         update(0, lastElapsed);
+        root.updateMatrixWorld(true);
       }
     } else {
+      captureCarrierPositions();
       steadyTransT = 0;
     }
   }
@@ -2096,6 +2123,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
 
     // Synchronously evaluate one zero-dt tick so transforms, poses & bubbles are valid immediately
     update(0, lastElapsed);
+    root.updateMatrixWorld(true);
   }
 
   function setTargetAct(actNum) {
@@ -2337,9 +2365,22 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     return outPos;
   }
 
-  function setMode(mode, { instant = false, signMode, rightSignMode, props } = {}) {
-    sign.setFace(signMode, { instant });
-    state.rightSignActive = rightSignMode === 'bogost';
+  function setMode(mode, { instant = false, signMode, rightSignMode, grasshopperMode, props } = {}) {
+    if (instant || !idleCarrierTarget || grasshopperMode !== 'idle') meadowWalkTime = 0;
+    idleCarrierTarget = grasshopperMode === 'idle' ? 1 : 0;
+    idleCarrierFrom = instant ? idleCarrierTarget : idleCarrierBlend;
+    steadyTransDuration = idleCarrierFrom > 0 || idleCarrierTarget ? MEADOW_TRANS_DUR : STEADY_TRANS_DUR;
+
+    // Keep the previous placard faces visible as the carriers lower them on the way into the meadow.
+    if (instant || !idleCarrierTarget) {
+      sign.setFace(signMode, { instant });
+      bogostSignObj.setFace(rightSignMode, { instant });
+    }
+    const darkPatterns = rightSignMode === 'darkPatterns';
+    state.rightSignActive = rightSignMode === 'bogost' || darkPatterns;
+    quietSignTarget = darkPatterns ? 1 : 0;
+    if (instant) quietSign = quietSignTarget;
+    if (instant || !state.rightSignActive) maskDrop = quietSignTarget;
     const wasHidden = state.mode === 'hidden';
     const prevRightSign = state.rightSignProgress;
     const nextRightSignTarget = state.rightSignActive && mode === 'fallen' ? 1 : 0;
@@ -2361,19 +2402,24 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       }
     }
     if (instant) {
+      idleCarrierBlend = idleCarrierTarget;
       state.rightSignProgress = nextRightSignTarget;
       rightSignFrom = nextRightSignTarget;
       rightSignTargetAtStart = nextRightSignTarget;
-      steadyTransT = STEADY_TRANS_DUR;
+      steadyTransT = steadyTransDuration;
       snapToMode(mode);
       return;
     }
 
     rightSignFrom = prevRightSign;
     rightSignTargetAtStart = nextRightSignTarget;
+    captureCarrierPositions();
     steadyTransT = 0;
 
-    if (mode === 'fallen') setTargetAct(6);
+    if (mode === 'fallen') {
+      setTargetAct(6);
+      if (idleCarrierTarget && state.openPhase === 'waitingImpact') triggerImpactKnockdown();
+    }
     else if (mode === 'doorOpen') setTargetAct(5);
     else if (mode === 'door') setTargetAct(4);
     else if (mode === 'open') setTargetAct(3);
@@ -2421,6 +2467,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     holdIntensity, // 0..1 ramp-in of trembling & fatigue
     buckleAmt, // 0..1 temporary knee-buckle exhaustion spike
     runPhase,
+    idleStrength = 1,
   }) {
     const phaseOff = side < 0 ? 0.0 : 2.35;
     const stride = runPhase + (side < 0 ? 0 : 1.7);
@@ -2433,7 +2480,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
 
     // 2. Exhausted holding pose: hunched straining back, deep panting, violent leg tremor!
     const pantRate = 4.6 + (side < 0 ? 0.25 : -0.18);
-    const pant = Math.sin(elapsed * pantRate + phaseOff);
+    const pant = Math.sin(elapsed * pantRate + phaseOff) * idleStrength;
     const pantDeep = Math.sin(elapsed * pantRate * 0.5 + phaseOff * 0.7);
 
     // Multi-octave high-frequency muscle tremor ("腿发抖") — spikes sharply during fatigue buckles!
@@ -2598,17 +2645,18 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
    * Blends a carrier grasshopper cleanly into the Act 5 confused head-scratching idle pose
    * beside the PULLSH door (camera-side hand scratching head, quizzical head tilts, asymmetric antennae).
    */
-  function applyConfusedPose(rig, { side, elapsed, weight }) {
+  function applyConfusedPose(rig, { side, elapsed, weight, idleStrength = 1, calm = 0 }) {
     if (weight <= 0.001) return;
     const w = Math.max(0, Math.min(1, weight));
+    const gesture = 1 - calm;
     const phaseOff = side < 0 ? 0.0 : 1.75;
-    const breath = Math.sin(elapsed * 2.25 + phaseOff);
-    const tiltWave = Math.sin(elapsed * 1.25 + phaseOff);
-    const glanceGate = smoothstep(0.55, 0.90, Math.sin(elapsed * 0.78 + phaseOff * 1.3));
+    const breath = Math.sin(elapsed * 2.25 + phaseOff) * idleStrength;
+    const tiltWave = Math.sin(elapsed * 1.25 + phaseOff) * idleStrength;
+    const glanceGate = smoothstep(0.55, 0.90, Math.sin(elapsed * 0.78 + phaseOff * 1.3)) * idleStrength;
 
     // Rhythmic scratch burst (3-4 crisp scratches, brief perplexed pause, repeat)
     const cycle = ((elapsed + (side < 0 ? 0.1 : 1.35)) % 2.6) / 2.6;
-    const burstEnv = smoothstep(0.05, 0.16, cycle) * (1 - smoothstep(0.50, 0.62, cycle));
+    const burstEnv = smoothstep(0.05, 0.16, cycle) * (1 - smoothstep(0.50, 0.62, cycle)) * idleStrength;
     const scratchOsc = Math.sin(elapsed * 16.5 + phaseOff) * burstEnv;
 
     rig.stancePivot.position.y = lerp(rig.stancePivot.position.y, confusedFootLift, w);
@@ -2624,7 +2672,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     );
     rig.bodyPivot.rotation.set(
       lerp(rig.bodyPivot.rotation.x, -0.72 + breath * 0.022, w),
-      lerp(rig.bodyPivot.rotation.y, Math.sin(elapsed * 0.9 + phaseOff) * 0.045, w),
+      lerp(rig.bodyPivot.rotation.y, Math.sin(elapsed * 0.9 + phaseOff) * 0.045 * idleStrength, w),
       lerp(rig.bodyPivot.rotation.z, tiltWave * 0.045, w)
     );
 
@@ -2655,12 +2703,13 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     const scratchPitch = -1.34 + scratchOsc * 0.14 + (1 - burstEnv) * 0.12;
     const restPitch = -0.78 + tiltWave * 0.14;
     const leftScratches = side > 0;
-    const fLx = leftScratches ? scratchPitch : restPitch;
-    const fLy = leftScratches ? -0.18 - scratchOsc * 0.05 : -0.22;
-    const fLz = leftScratches ? 0.14 + scratchOsc * 0.06 : -0.20;
-    const fRx = !leftScratches ? scratchPitch : restPitch;
-    const fRy = !leftScratches ? 0.18 + scratchOsc * 0.05 : 0.22;
-    const fRz = !leftScratches ? -0.14 - scratchOsc * 0.06 : 0.20;
+    const relaxedPitch = -0.48 + breath * 0.025;
+    const fLx = lerp(relaxedPitch, leftScratches ? scratchPitch : restPitch, gesture);
+    const fLy = lerp(-0.10, leftScratches ? -0.18 - scratchOsc * 0.05 : -0.22, gesture);
+    const fLz = lerp(-0.12, leftScratches ? 0.14 + scratchOsc * 0.06 : -0.20, gesture);
+    const fRx = lerp(relaxedPitch, !leftScratches ? scratchPitch : restPitch, gesture);
+    const fRy = lerp(0.10, !leftScratches ? 0.18 + scratchOsc * 0.05 : 0.22, gesture);
+    const fRz = lerp(0.12, !leftScratches ? -0.14 - scratchOsc * 0.06 : 0.20, gesture);
 
     rig.frontLegLPivot.group.rotation.set(
       lerp(rig.frontLegLPivot.group.rotation.x, fLx, w),
@@ -2675,19 +2724,19 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
 
     // Quizzical head tilts staring at the PULLSH door & glancing at partner
     rig.headPivot.group.rotation.set(
-      lerp(rig.headPivot.group.rotation.x, 0.26 + breath * 0.02 + scratchOsc * 0.045, w),
-      lerp(rig.headPivot.group.rotation.y, -side * 0.14 - side * 0.34 * glanceGate + Math.sin(elapsed * 1.7 + phaseOff) * 0.05, w),
-      lerp(rig.headPivot.group.rotation.z, side * (-0.18 + tiltWave * 0.14) + scratchOsc * side * 0.04, w)
+      lerp(rig.headPivot.group.rotation.x, 0.26 + breath * 0.02 + scratchOsc * 0.045 * gesture, w),
+      lerp(rig.headPivot.group.rotation.y, -side * (0.14 + 0.34 * glanceGate) * gesture + Math.sin(elapsed * 1.7 + phaseOff) * 0.05 * idleStrength, w),
+      lerp(rig.headPivot.group.rotation.z, side * (-0.18 + tiltWave * 0.14 + scratchOsc * 0.04) * gesture, w)
     );
 
     // Asymmetric confused antennae twitch
     rig.antennaLPivot.group.rotation.set(
-      lerp(rig.antennaLPivot.group.rotation.x, 0.24 + Math.sin(elapsed * 3.8 + phaseOff) * 0.08, w),
+      lerp(rig.antennaLPivot.group.rotation.x, 0.24 + Math.sin(elapsed * 3.8 + phaseOff) * 0.08 * idleStrength, w),
       lerp(rig.antennaLPivot.group.rotation.y, -0.10, w),
       lerp(rig.antennaLPivot.group.rotation.z, 0.22 + tiltWave * 0.10, w)
     );
     rig.antennaRPivot.group.rotation.set(
-      lerp(rig.antennaRPivot.group.rotation.x, -0.04 + Math.cos(elapsed * 4.2 + phaseOff) * 0.08, w),
+      lerp(rig.antennaRPivot.group.rotation.x, -0.04 + Math.cos(elapsed * 4.2 + phaseOff) * 0.08 * idleStrength, w),
       lerp(rig.antennaRPivot.group.rotation.y, 0.14, w),
       lerp(rig.antennaRPivot.group.rotation.z, -0.18 - tiltWave * 0.12, w)
     );
@@ -2758,8 +2807,9 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     rig.antennaRPivot.group.rotation.set(lerp(rig.antennaRPivot.group.rotation.x, 0.48, w), 0, lerp(rig.antennaRPivot.group.rotation.z, -0.22, w));
   }
 
-  function update(dt, elapsed) {
+  function update(dt, elapsed, pauseMeadowWalk = false) {
     lastElapsed = elapsed;
+    quietSign = damp(quietSign, quietSignTarget, 10, dt);
     protestSign.visible = false;
     bogostSign.visible = false;
     bogostMask.visible = false;
@@ -3278,57 +3328,80 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         doorCalm = 1;
         doorUpright = 1;
 
-        if (dt > 0 && steadyTransT < STEADY_TRANS_DUR) {
-          steadyTransT = Math.min(STEADY_TRANS_DUR, steadyTransT + dt);
-        }
-        const su = steadyTransT >= STEADY_TRANS_DUR ? 1 : easeInOutQuad(steadyTransT / STEADY_TRANS_DUR);
+        steadyTransT = Math.min(steadyTransDuration, steadyTransT + dt);
+        const su = easeInOutQuad(steadyTransT / steadyTransDuration);
         lerpPropTransform(propFrom.book, propTargets.book, su, propCurrent.book);
         lerpPropTransform(propFrom.carrierL, propTargets.carrierL, su, propCurrent.carrierL);
         lerpPropTransform(propFrom.carrierR, propTargets.carrierR, su, propCurrent.carrierR);
         state.rightSignProgress = su >= 1 ? rightSignTarget : lerp(rightSignFrom, rightSignTargetAtStart, su);
+        idleCarrierBlend = lerp(idleCarrierFrom, idleCarrierTarget, su);
+        const meadowMove = idleCarrierFrom > 0 || idleCarrierTarget > 0;
 
         // CarrierL: single-stage jog directly from outgoing Act position -> target Act position!
-        const startLx = fallenPosL.x + propFrom.carrierL.dx;
-        const startLz = fallenPosL.z + propFrom.carrierL.dz;
-        const endLx = fallenPosL.x + propTargets.carrierL.dx;
-        const endLz = fallenPosL.z + propTargets.carrierL.dz;
+        const startLx = carrierMoveFromL.x;
+        const startLz = carrierMoveFromL.z;
+        const restL = idleCarrierTarget ? meadowIdleL : fallenPosL;
+        const endLx = restL.x + propTargets.carrierL.dx;
+        const endLz = restL.z + propTargets.carrierL.dz;
         const distL = Math.hypot(endLx - startLx, endLz - startLz);
         tmpPosL.set(lerp(startLx, endLx, su), 0, lerp(startLz, endLz, su));
-        yawL = fallenYawL;
+        yawL = lerpAngle(fallenYawL, meadowYawL, idleCarrierBlend);
         runBlendL = 0;
         if (su < 1 && distL > 0.02) {
           runBlendL = Math.sin(su * Math.PI) * THREE.MathUtils.clamp(distL / 0.55, 0.35, 0.85);
           propJogPhaseL += dt * 24.0;
           runPhaseL = propJogPhaseL;
           const moveYawL = Math.atan2(endLx - startLx, endLz - startLz);
-          yawL = lerpAngle(fallenYawL, moveYawL, Math.sin(su * Math.PI) * 0.85);
+          yawL = lerpAngle(yawL, moveYawL, Math.sin(su * Math.PI) * 0.85);
         }
         holdIntensityL = 0;
-        confusedWeightL = 0.45;
-        protestLift = 1;
+        confusedWeightL = lerp(0.45, 1, idleCarrierBlend);
+        protestLift = 1 - idleCarrierBlend;
         carrierPosIncludesPropL = true;
 
         // CarrierR: single-stage run directly from outgoing Act (fallen/bogost + offset) -> target Act (fallen/bogost + offset)!
-        const startBaseRx = lerp(fallenPosR.x, bogostPosR.x, rightSignFrom);
-        const startBaseRz = lerp(fallenPosR.z, bogostPosR.z, rightSignFrom);
-        const endBaseRx = lerp(fallenPosR.x, bogostPosR.x, rightSignTarget);
-        const endBaseRz = lerp(fallenPosR.z, bogostPosR.z, rightSignTarget);
-        const startRx = startBaseRx + propFrom.carrierR.dx;
-        const startRz = startBaseRz + propFrom.carrierR.dz;
-        const endRx = endBaseRx + propTargets.carrierR.dx;
-        const endRz = endBaseRz + propTargets.carrierR.dz;
+        const startRx = carrierMoveFromR.x;
+        const startRz = carrierMoveFromR.z;
+        const restR = idleCarrierTarget ? meadowIdleR : rightSignTarget ? bogostPosR : fallenPosR;
+        const endRx = restR.x + propTargets.carrierR.dx;
+        const endRz = restR.z + propTargets.carrierR.dz;
         const distR = Math.hypot(endRx - startRx, endRz - startRz);
         tmpPosR.set(lerp(startRx, endRx, su), 0, lerp(startRz, endRz, su));
         const bogostU = state.rightSignProgress;
-        yawR = lerpAngle(fallenYawR, bogostYawR, bogostU);
+        yawR = lerpAngle(lerpAngle(fallenYawR, bogostYawR, bogostU), meadowYawR, idleCarrierBlend);
         runBlendR = 0;
         if (su < 1 && distR > 0.02) {
           runBlendR = Math.sin(su * Math.PI) * THREE.MathUtils.clamp(distR / 0.65, 0.45, 0.85);
           propJogPhaseR += dt * 24.0;
           runPhaseR = propJogPhaseR;
+          if (meadowMove) {
+            const moveYawR = Math.atan2(endRx - startRx, endRz - startRz);
+            yawR = lerpAngle(yawR, moveYawR, Math.sin(su * Math.PI) * 0.85);
+          }
         }
         holdIntensityR = 0;
-        confusedWeightR = 0.45 * (1 - bogostU * 0.35);
+        confusedWeightR = lerp(0.45 * (1 - bogostU * 0.35), 1, idleCarrierBlend);
+        if (meadowMove) {
+          confusedWeightL *= 1 - runBlendL;
+          confusedWeightR *= 1 - runBlendR;
+        }
+        if (idleCarrierTarget && (su === 1 || idleCarrierFrom === 1)) {
+          if (!pauseMeadowWalk) meadowWalkTime += dt;
+          const walkL = meadowWalkL.sample(meadowWalkTime, tmpPosL);
+          const walkR = meadowWalkR.sample(meadowWalkTime, tmpPosR);
+          tmpPosL.x += propCurrent.carrierL.dx;
+          tmpPosL.z += propCurrent.carrierL.dz;
+          tmpPosR.x += propCurrent.carrierR.dx;
+          tmpPosR.z += propCurrent.carrierR.dz;
+          yawL = lerpAngle(meadowYawL, walkL.yaw, walkL.blend / 0.55);
+          yawR = lerpAngle(meadowYawR, walkR.yaw, walkR.blend / 0.55);
+          runBlendL = walkL.blend;
+          runBlendR = walkR.blend;
+          runPhaseL = walkL.phase;
+          runPhaseR = walkR.phase;
+          confusedWeightL = 1 - walkL.blend / 0.55;
+          confusedWeightR = 1 - walkR.blend / 0.55;
+        }
         carrierPosIncludesPropR = true;
       } else if (state.openPhase === 'risingFromFallen') {
         // Reverse transition Act 7 -> Act 6: single-stage spring directly into Act 6's adjusted resting pose!
@@ -3476,10 +3549,8 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           state.openPhase === 'door' ||
           state.openPhase === 'doorOpen');
       if (isSteadyNonFallen) {
-        if (dt > 0 && steadyTransT < STEADY_TRANS_DUR) {
-          steadyTransT = Math.min(STEADY_TRANS_DUR, steadyTransT + dt);
-        }
-        const su = steadyTransT >= STEADY_TRANS_DUR ? 1 : easeInOutQuad(steadyTransT / STEADY_TRANS_DUR);
+        steadyTransT = Math.min(steadyTransDuration, steadyTransT + dt);
+        const su = easeInOutQuad(steadyTransT / steadyTransDuration);
         lerpPropTransform(propFrom.book, propTargets.book, su, propCurrent.book);
         lerpPropTransform(propFrom.carrierL, propTargets.carrierL, su, propCurrent.carrierL);
         lerpPropTransform(propFrom.carrierR, propTargets.carrierR, su, propCurrent.carrierR);
@@ -3536,6 +3607,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       const settleU = Math.max(0, Math.min(1, (t - 1.54) / 0.34));
       const settleSquash = Math.sin(settleU * Math.PI) * (1 - settleU * 0.4);
       const holdIntensity = holdIntensityR;
+      const rightIdleStrength = 1 - quietSign;
 
       // Update both articulated carrier grasshoppers
       poseCarrier(carrierL, {
@@ -3557,11 +3629,14 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         heaveThrust,
         settleSquash,
         holdIntensity: holdIntensityR,
-        buckleAmt: Math.min(1, buckleCurveR + extraStrainR),
+        buckleAmt: Math.min(1, buckleCurveR + extraStrainR) * rightIdleStrength,
         runPhase: runPhaseR,
+        idleStrength: rightIdleStrength,
       });
-      applyConfusedPose(carrierL, { side: -1, elapsed, weight: confusedWeightL });
-      applyConfusedPose(carrierR, { side: 1, elapsed, weight: confusedWeightR });
+      applyConfusedPose(carrierL, { side: -1, elapsed, weight: confusedWeightL, calm: idleCarrierBlend });
+      applyConfusedPose(carrierR, {
+        side: 1, elapsed, weight: confusedWeightR, idleStrength: rightIdleStrength, calm: idleCarrierBlend,
+      });
       applyAmusedPose(carrierR, { side: 1, elapsed, weight: amusedWeightR });
       applyHiddenBehindDoorPose(carrierL, { elapsed, weight: hideWeightL });
 
@@ -3585,7 +3660,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       if (state.rightSignProgress > 0.01) {
         const rLift = smoothstep(0.05, 0.92, state.rightSignProgress);
         if (rLift > 0.001) {
-          const swayR = Math.sin(elapsed * 3.1 + 0.9);
+          const swayR = lerp(Math.sin(elapsed * 3.1 + 0.9), Math.sin(elapsed * 1.65) * 0.085, quietSign);
           bogostHand.rotation.set(
             lerp(bogostHand.rotation.x, -1.53 + swayR * 0.045, rLift),
             lerp(bogostHand.rotation.y, 0.44, rLift),
@@ -3597,10 +3672,25 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           bogostSign.rotation.set(lerp(0.80, 0.05, rLift), 0.78 - yawR, 0.04 + swayR * 0.035, 'YXZ');
           bogostSign.scale.setScalar(rLift);
           bogostSign.visible = true;
+          bogostSignObj.update(dt);
 
           const maskPop = smoothstep(0.05, 0.55, state.rightSignProgress);
-          bogostMask.scale.setScalar(Math.max(0.001, maskPop));
-          bogostMask.visible = maskPop > 0.01;
+          const dropStep = dt / 0.64;
+          maskDrop = quietSignTarget ? Math.min(1, maskDrop + dropStep) : Math.max(0, maskDrop - dropStep);
+          const peel = smoothstep(0, 0.32, maskDrop);
+          const fall = Math.max(0, (maskDrop - 0.16) / 0.84);
+          bogostMask.position.copy(maskRestPosition);
+          bogostMask.position.x += 0.035 * peel;
+          bogostMask.position.y -= 0.48 * fall * fall;
+          bogostMask.position.z += 0.084 * peel;
+          bogostMask.rotation.set(
+            maskRestRotation.x + 0.8 * peel - 1.2 * fall,
+            maskRestRotation.y + 0.55 * fall,
+            maskRestRotation.z - 0.95 * fall,
+            maskRestRotation.order,
+          );
+          bogostMask.scale.setScalar(Math.max(0.001, maskPop * (1 - smoothstep(0.78, 1, maskDrop))));
+          bogostMask.visible = !idleCarrierTarget && maskPop > 0.01 && maskDrop < 1;
         }
       }
 
@@ -3706,7 +3796,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       const isAct7Bubble =
         state.mode === 'holding' &&
         (state.openPhase === 'knockingDown' || state.openPhase === 'fallen') &&
-        !state.rightSignActive;
+        !state.rightSignActive && !idleCarrierTarget;
       if (isAct5Bubbles || isAct6Bubble || isAct7Bubble) {
         const popCurve = (u) => {
           if (u <= 0) return 0;
@@ -3929,6 +4019,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     bookGroup: bookHolder,
     carrierLGroup: carrierL.rigRoot,
     carrierRGroup: carrierR.rigRoot,
+    clonePlacard: sign.clonePlacard,
     grassPushL: state.grassPushL,
     grassPushR: state.grassPushR,
     setMode,

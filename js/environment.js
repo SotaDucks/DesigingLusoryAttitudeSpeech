@@ -27,6 +27,33 @@ const FIELD_MIN_Z = -56;
 const FIELD_SIZE = 68; // x in [-34, +34], z in [-56, +12]
 const FIELD_STEP = FIELD_SIZE / (FIELD_N - 1);
 
+const MEADOW_CIRCLE_GLSL = /* glsl */ `
+uniform vec4 uMeadowCircle; // ellipse center and radii in world XZ
+uniform float uMeadowCircleAmount;
+uniform vec4 uInnerMeadowCircle;
+uniform vec2 uInnerMeadowAxis;
+uniform float uInnerMeadowCircleAmount;
+
+mat2 innerMeadowRotation() {
+  return mat2(uInnerMeadowAxis, vec2(-uInnerMeadowAxis.y, uInnerMeadowAxis.x));
+}
+
+float ellipsePress(vec2 q, vec2 radii) {
+  float radial = length(q / radii);
+  float edge = sin(dot(q, vec2(3.1, 2.3))) * 0.014
+             + sin(dot(q, vec2(7.4, -4.1))) * 0.009;
+  return 1.0 - smoothstep(0.0365, 0.059, abs(radial - 1.0 + edge));
+}
+
+vec2 pressedGrassAt(vec2 xz) {
+  float outer = uMeadowCircleAmount > 0.0
+    ? ellipsePress(xz - uMeadowCircle.xy, uMeadowCircle.zw) * uMeadowCircleAmount : 0.0;
+  float inner = uInnerMeadowCircleAmount > 0.0
+    ? ellipsePress((xz - uInnerMeadowCircle.xy) * innerMeadowRotation(), uInnerMeadowCircle.zw) * uInnerMeadowCircleAmount : 0.0;
+  return vec2(outer, inner);
+}
+`;
+
 /**
  * Computes baked contact ambient occlusion around the Game Boy, Grasshopper, and key midground oaks
  * so objects sit softly grounded in the meadow.
@@ -126,7 +153,7 @@ function sampleGrassRules(x, z) {
 /**
  * Builds the shared BotW stylized terrain material (adapted from ssochi/land src/render/terrain-mesh.js).
  */
-function createTerrainMaterial(textures) {
+function createTerrainMaterial(textures, circleUniforms) {
   return createLandMaterial(
     /* glsl */ `
     attribute float aCover;
@@ -156,6 +183,7 @@ function createTerrainMaterial(textures) {
     varying float vCover;
     varying float vOcc;
     ${GRASS_TONE_GLSL}
+    ${MEADOW_CIRCLE_GLSL}
 
     float triN(vec3 p, vec3 w) {
       return vnoise(p.zy) * w.x + vnoise(p.xz) * w.y + vnoise(p.xy) * w.z;
@@ -219,6 +247,10 @@ function createTerrainMaterial(textures) {
       // Slightly deeper shaded velvety moss-sward beneath dense grass blades up close
       vec3 sward = mix(gMid, gTip, 0.16 + swT * 0.22 * swK) * 0.82 * mottle * mix(1.0, swB, 0.34 * swK);
       vec3 base = mix(meadow, sward, clamp(vCover, 0.0, 1.0) * (1.0 - smoothstep(4.0, 24.0, dist)) * 0.90);
+      vec2 bands = pressedGrassAt(vWP.xz);
+      float pressed = max(bands.x, bands.y);
+      vec3 straw = vec3(0.63, 0.60, 0.31) * mix(0.82, 1.16, swT) * mix(0.86, 1.08, swB);
+      base = mix(base, straw, pressed * 0.9);
 
       float cavS;
       vec3 Ns = triNormal(uSwardN, vWP, N, vec3(0.0, 1.0, 0.0), 1.0 / 1.5, 0.22, cavS);
@@ -264,6 +296,7 @@ function createTerrainMaterial(textures) {
       uSwardN: { value: textures.sward.normal },
       uRockA: { value: textures.rock.albedo },
       uRockN: { value: textures.rock.normal },
+      ...circleUniforms,
     }
   );
 }
@@ -316,11 +349,11 @@ function buildTerrainGrid({ minX, maxX, minZ, maxZ, segX, segZ, material, hideIn
 /**
  * Builds both the high-resolution near meadow terrain and the sweeping far hills + mountain range.
  */
-function createTerrainMeshes(textures) {
+function createTerrainMeshes(textures, circleUniforms) {
   const group = new THREE.Group();
   group.name = 'BotWTerrain';
 
-  const detailMat = createTerrainMaterial(textures);
+  const detailMat = createTerrainMaterial(textures, circleUniforms);
   const farMat = detailMat.clone();
   farMat.uniforms = detailMat.uniforms;
   farMat.polygonOffset = true;
@@ -423,7 +456,7 @@ function bakeGrassField() {
   return { tex, summary: { SUM, SN, dmax, hmin, hmax } };
 }
 
-function createGpuGrass() {
+function createGpuGrass(circleUniforms) {
   const LEVELS = 4;
   const N = 152; // cells per side per LOD level (divisible by TILES = 4 -> 38x38 per tile)
   const TILES = 4;
@@ -457,8 +490,10 @@ function createGpuGrass() {
       varying float vRand;
       varying float vGust;
       varying float vOcc;
+      varying float vPressed;
 
       ${GRASS_TONE_GLSL}
+      ${MEADOW_CIRCLE_GLSL}
 
       vec4 hash42(vec2 p) {
         vec4 p4 = fract(p.xyxy * vec4(0.1031, 0.1030, 0.0973, 0.1099));
@@ -559,6 +594,19 @@ function createGpuGrass() {
         p.xz += dir * tt * h;
         p.y -= h * tt * min(amt * amt * 0.34, 0.58);
 
+        // Lay the blades along the ellipse so the marking reads as pressed grass.
+        vec2 bands = pressedGrassAt(xz);
+        float pressed = max(bands.x, bands.y);
+        if (pressed > 0.0) {
+          bool inner = bands.y > bands.x;
+          vec4 ring = inner ? uInnerMeadowCircle : uMeadowCircle;
+          mat2 turn = inner ? innerMeadowRotation() : mat2(1.0);
+          vec2 radial = ((xz - ring.xy) * turn) / (ring.zw * ring.zw);
+          vec2 tangent = turn * normalize(vec2(-radial.y, radial.x));
+          p.xz += tangent * (tt * h * pressed * 1.18);
+          p.y = mix(p.y, tt0 * h * 0.14, pressed);
+        }
+
         vec3 world = root + p;
         if (dot(face, cameraPosition - world) < 0.0) face = -face;
 
@@ -566,9 +614,10 @@ function createGpuGrass() {
         vN = normalize(mix(face, gN, 0.92));
         vT = tt0;
         vRand = rnd;
-        vGust = gust * uWind;
+        vGust = gust * uWind * (1.0 - pressed * 0.9);
         vWP = world;
         vOcc = F.w;
+        vPressed = pressed;
 
         gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
       }
@@ -581,6 +630,7 @@ function createGpuGrass() {
       varying float vRand;
       varying float vGust;
       varying float vOcc;
+      varying float vPressed;
       ${GRASS_TONE_GLSL}
 
       void main() {
@@ -591,6 +641,8 @@ function createGpuGrass() {
         vec3 body = mix(midc, tip, 0.32);
         vec3 col = mix(mix(uRoot, body, 0.76), body, smoothstep(0.0, 0.35, vT));
         col = mix(col, mix(body, tip, 0.76), smoothstep(0.60, 1.0, vT)) * (0.96 + vRand * 0.08);
+        vec3 straw = vec3(0.68, 0.64, 0.34) * (0.79 + 0.17 * vT + 0.19 * vRand);
+        col = mix(col, straw, vPressed);
 
         vec3 lit = lighting(col, normalize(vN), vWP, 0.20) * mix(0.87, 1.0, smoothstep(0.0, 0.48, vT));
         lit *= 1.0 - vOcc * 0.30;
@@ -617,6 +669,7 @@ function createGpuGrass() {
         uPush: { value: pushUniform },
         uPushA: { value: pushUniformA },
         uPushB: { value: pushUniformB },
+        ...circleUniforms,
         tField: { value: fieldTex },
         uFieldMinStep: { value: new THREE.Vector4(FIELD_MIN_X, FIELD_MIN_Z, FIELD_STEP, FIELD_N) },
         uLod: {
@@ -716,14 +769,21 @@ function createGpuGrass() {
  * Main entry point creating the complete BotW-inspired meadow, rolling hills,
  * distant eroded mountains, GPU grass, trees, rocks, and wildflowers.
  */
-export function createEnvironment(textures) {
+export function createEnvironment(textures, outerCircle, innerCircle) {
   const root = new THREE.Group();
   root.name = 'DioramaEnvironment';
+  const circleUniforms = {
+    uMeadowCircle: { value: new THREE.Vector4(outerCircle.x, outerCircle.z, outerCircle.radiusX, outerCircle.radiusZ) },
+    uMeadowCircleAmount: { value: 0 },
+    uInnerMeadowCircle: { value: new THREE.Vector4(innerCircle.x, innerCircle.z, innerCircle.radiusX, innerCircle.radiusZ) },
+    uInnerMeadowAxis: { value: new THREE.Vector2(Math.cos(innerCircle.angle), Math.sin(innerCircle.angle)) },
+    uInnerMeadowCircleAmount: { value: 0 },
+  };
 
-  const terrain = createTerrainMeshes(textures);
+  const terrain = createTerrainMeshes(textures, circleUniforms);
   root.add(terrain);
 
-  const grass = createGpuGrass();
+  const grass = createGpuGrass(circleUniforms);
   root.add(grass.group);
 
   const props = createLandProps(textures);
@@ -734,6 +794,12 @@ export function createEnvironment(textures) {
     pushUniform: grass.pushUniform,
     pushUniformA: grass.pushUniformA,
     pushUniformB: grass.pushUniformB,
+    setGrassCircleAmount(amount) {
+      circleUniforms.uMeadowCircleAmount.value = amount;
+    },
+    setInnerGrassCircleAmount(amount) {
+      circleUniforms.uInnerMeadowCircleAmount.value = amount;
+    },
     setTreesVisible(visible) {
       props.setTreesVisible(visible);
     },
