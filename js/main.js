@@ -39,6 +39,9 @@ const ACTS = [
   { id: '5', label: '第 5 幕', title: 'PULLSH 木门', bookMode: 'door', broccoliMode: 'hidden', lcdMode: 'game', inheritFromActId: '4', defaultSceneOverrides: { cameraYawOffset: 0.30, cameraOffsetZ: 4.55 } },
   { id: '6', label: '第 6 幕', title: '开门大笑', bookMode: 'doorOpen', broccoliMode: 'hidden', lcdMode: 'game', inheritFromActId: '5', defaultSceneOverrides: { cameraYawOffset: 0.35, cameraOffsetZ: 4.75 } },
   { id: '7', label: '第 7 幕', title: '巧克力西兰花', bookMode: 'fallen', broccoliMode: 'active', lcdMode: 'game', inheritFromActId: '6', defaultSceneOverrides: { focusOffset: -2.2, focusFarPad: 1.6 } },
+  { id: '8', label: '第 8 幕', title: 'Math Blaster', bookMode: 'fallen', signMode: 'mathBlaster', broccoliMode: 'active', lcdMode: 'game', inheritFromActId: '7', defaultSceneOverrides: {} },
+  { id: '9', label: '第 9 幕', title: '拼多多 iPhone', bookMode: 'fallen', signMode: 'iphone', broccoliMode: 'active', lcdMode: 'game', inheritFromActId: '8', defaultSceneOverrides: {} },
+  { id: '10', label: '第 10 幕', title: 'Bogost 批判', bookMode: 'fallen', signMode: 'iphone', rightSignMode: 'bogost', broccoliMode: 'hopOutRight', lcdMode: 'game', inheritFromActId: '9', defaultSceneOverrides: {} },
 ];
 
 const presentation = await openPresentationStore();
@@ -62,7 +65,7 @@ function applyActControllers(actDef, { instant = false } = {}) {
     impactShake = 0;
   }
   gameboyRef?.setScreenMode(actDef.lcdMode, { instant });
-  bookAct?.setMode(actDef.bookMode, { instant });
+  bookAct?.setMode(actDef.bookMode, { instant, signMode: actDef.signMode, rightSignMode: actDef.rightSignMode });
   broccoliAct?.setMode(actDef.broccoliMode, { instant });
 }
 
@@ -416,7 +419,8 @@ async function init() {
     );
     enableHeroShadowLayer(bookAct.group);
     scene.add(bookAct.group);
-    bookAct.setMode(ACTS[currentActIndex].bookMode, { instant: true });
+    const actDef = ACTS[currentActIndex];
+    bookAct.setMode(actDef.bookMode, { instant: true, signMode: actDef.signMode, rightSignMode: actDef.rightSignMode });
 
     // 7c. Act 7: Chocolate-jacketed Cool Broccoli smashing in off-camera onto the open book
     broccoliAct = await createBroccoliAct(bookAct, camera, () => {

@@ -278,7 +278,7 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
   const impactPuffs = createImpactPuffBurst(root, 10);
 
   // State machine:
-  //   phase: 'hidden' | 'flying' | 'knockdown' | 'standing' | 'exiting'
+  //   phase: 'hidden' | 'flying' | 'knockdown' | 'standing' | 'exiting' | 'hoppingOutRight' | 'hoppingInRight'
   const state = {
     phase: 'hidden',
     t: 0,
@@ -290,7 +290,7 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
     p2: new THREE.Vector3(),
     p3: new THREE.Vector3(),
     impactQuat: new THREE.Quaternion(),
-    // Exit transition snapshot
+    // Exit / hop-out transition snapshot
     exitStartPos: new THREE.Vector3(),
     exitStartQuat: new THREE.Quaternion(),
     exitEndPos: new THREE.Vector3(),
@@ -435,13 +435,33 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
     }
 
     if (mode === 'active') {
-      if (state.phase === 'flying' || state.phase === 'knockdown' || state.phase === 'standing') {
+      if (state.phase === 'flying' || state.phase === 'knockdown' || state.phase === 'standing' || state.phase === 'hoppingInRight') {
         return;
       }
       impactPuffs.reset();
       state.pokeBounce = 0;
       squashGroup.scale.set(1, 1, 1);
       squashGroup.position.set(0, 0, 0);
+
+      // Returning from Act 10 -> Act 9 while book is already fallen: hop back in from the right!
+      if (bookAct.isFallen()) {
+        camera.updateMatrixWorld(true);
+        tmpCamRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+        bookAct.getPageAnchorWorld(LAND_LOCAL_X, LAND_LOCAL_Y, tmpAnchorPos, tmpAnchorQuat);
+        state.exitStartPos.copy(tmpAnchorPos).addScaledVector(tmpCamRight, 5.2);
+        state.exitEndPos.copy(tmpAnchorPos);
+        state.exitStartQuat.copy(tmpAnchorQuat);
+        root.visible = true;
+        state.phase = 'hoppingInRight';
+        state.t = 0;
+        state.impactFired = true;
+        if (swagAction) {
+          swagAction.enabled = true;
+          swagAction.setEffectiveWeight(1);
+        }
+        update(0, lastElapsed);
+        return;
+      }
 
       // Ensure book transforms reflect current upright state before capturing impact curve
       computeIncomingCurve();
@@ -459,6 +479,26 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
 
       // Evaluate initial off-camera pose immediately so there is never a 1-frame flash at old coordinates
       update(0, lastElapsed);
+      return;
+    }
+
+    if (mode === 'hopOutRight') {
+      if (state.phase === 'hidden' || state.phase === 'hoppingOutRight' || state.phase === 'exiting') return;
+      impactPuffs.reset();
+      state.pokeBounce = 0;
+      state.exitStartPos.copy(broccoliHolder.position);
+      state.exitStartQuat.copy(broccoliHolder.quaternion);
+
+      camera.updateMatrixWorld(true);
+      tmpCamRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+      tmpCamFwd.setFromMatrixColumn(camera.matrixWorld, 2).negate().normalize();
+      state.exitEndPos
+        .copy(state.exitStartPos)
+        .addScaledVector(tmpCamRight, 5.2)
+        .addScaledVector(tmpCamFwd, -0.35);
+
+      state.phase = 'hoppingOutRight';
+      state.t = 0;
       return;
     }
 
@@ -586,6 +626,66 @@ export async function createBroccoliAct(bookAct, camera, onImpact = null) {
       // Play the model's built-in `Swag` animation smoothly at native speed!
       if (swagAction) {
         mixer.update(dt);
+      }
+      return;
+    }
+
+    if (state.phase === 'hoppingOutRight') {
+      state.t += dt;
+      const HOP_DUR = 0.95;
+      const u = Math.min(1, state.t / HOP_DUR);
+      const ease = u * u * (3 - 2 * u);
+
+      // Two bouncy comic hops rightward across the meadow until completely off-screen, then vanish
+      tmpPos.lerpVectors(state.exitStartPos, state.exitEndPos, ease);
+      const hopArc = Math.abs(Math.sin(u * Math.PI * 2.0));
+      tmpPos.y += hopArc * 0.95;
+      broccoliHolder.position.copy(tmpPos);
+
+      tmpEuler.set(0, -0.45 * ease, -0.22 * hopArc);
+      tmpExitQuat.setFromEuler(tmpEuler);
+      broccoliHolder.quaternion.copy(state.exitStartQuat).multiply(tmpExitQuat);
+
+      const sy = 1 + (hopArc * 0.14 - (1 - hopArc) * 0.10);
+      const sxz = 1 / Math.sqrt(Math.max(0.65, sy));
+      squashGroup.scale.set(sxz, sy, sxz);
+      squashGroup.position.set(0, 0, 0);
+
+      if (swagAction) mixer.update(dt * 0.5);
+
+      if (u >= 1) {
+        state.phase = 'hidden';
+        state.t = 0;
+        root.visible = false;
+        squashGroup.scale.set(1, 1, 1);
+      }
+      return;
+    }
+
+    if (state.phase === 'hoppingInRight') {
+      state.t += dt;
+      const HOP_DUR = 0.56;
+      const u = Math.min(1, state.t / HOP_DUR);
+      const ease = u * u * (3 - 2 * u);
+
+      bookAct.getPageAnchorWorld(LAND_LOCAL_X, LAND_LOCAL_Y, tmpAnchorPos, tmpAnchorQuat);
+      tmpPos.lerpVectors(state.exitStartPos, tmpAnchorPos, ease);
+      const hopArc = Math.abs(Math.sin(u * Math.PI * 2.0));
+      tmpPos.y += hopArc * 0.72;
+      broccoliHolder.position.copy(tmpPos);
+      broccoliHolder.quaternion.copy(tmpAnchorQuat);
+
+      const sy = 1 + (hopArc * 0.12 - (1 - hopArc) * 0.08);
+      const sxz = 1 / Math.sqrt(Math.max(0.65, sy));
+      squashGroup.scale.set(sxz, sy, sxz);
+      squashGroup.position.set(0, 0, 0);
+
+      if (swagAction) mixer.update(dt);
+
+      if (u >= 1) {
+        state.phase = 'standing';
+        state.t = 0;
+        squashGroup.scale.set(1, 1, 1);
       }
       return;
     }
