@@ -86,6 +86,18 @@ const ACTS = [
       cameraNoise: 0, parallaxStrength: 0,
     },
   },
+  {
+    id: '16', label: '第 16 幕', title: '隐藏图表标签', bookMode: 'fallen',
+    grasshopperMode: 'idle', meadowCircle: true, innerMeadowCircle: true, placardMode: 'planted',
+    warningPlacard: 'fourOrdersWithoutLabels', broccoliMode: 'hidden', lcdMode: 'game',
+    inheritFromActId: '15', inheritLayoutAndProps: true, draftVersion: 2, defaultSceneOverrides: {},
+  },
+  {
+    id: '17', label: '第 17 幕', title: '隐藏图表标签', bookMode: 'fallen',
+    grasshopperMode: 'idle', meadowCircle: true, innerMeadowCircle: true, placardMode: 'planted',
+    warningPlacard: 'fourOrdersWithoutLabels', broccoliMode: 'hidden', lcdMode: 'game',
+    inheritFromActId: '16', inheritLayoutAndProps: true, defaultSceneOverrides: {},
+  },
 ];
 
 const presentation = await openPresentationStore(ACTS);
@@ -190,7 +202,8 @@ const PROP_GROUPS = [
   },
   ...MEADOW_PLACARDS.map(({ id, label, warning }) => ({
     id,
-    getLabel: actDef => (warning && actDef.warningPlacard === 'fourOrders' ? 'Four Orders of Design 展板' : label),
+    getLabel: actDef => (warning && ['fourOrders', 'fourOrdersWithoutLabels'].includes(actDef.warningPlacard)
+      ? 'Four Orders of Design 展板' : label),
     isActiveInAct: actDef => Boolean(actDef.placardMode && (!warning || actDef.warningPlacard) && meadowPlacards?.getObject(id)),
     getObject: () => meadowPlacards?.getObject(id) ?? null,
     getGizmoOrigin: (obj, tx, out) => obj.getWorldPosition(out),

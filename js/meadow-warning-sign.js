@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { BOARD_ERASE_DURATION, createBoardWipe } from './board-wipe.js';
+import { BOARD_ERASE_DURATION, BOARD_WIPE_DURATION, createBoardWipe } from './board-wipe.js';
 import { visibilityCheckedRaycast } from './prop-transforms.js';
 import { createRng } from './utils.js';
 
@@ -9,6 +9,20 @@ const HEIGHT = 1.10;
 const DEPTH = 0.072;
 const STAKE_LENGTH = 1.16;
 const DIAGRAM_URL = new URL('../assets/meadow/four-orders-of-design.png', import.meta.url);
+export const DIAGRAM_LABEL_FADE_DURATION = 0.44;
+
+// Bounds in the source image. Each blue cell supplies a clean strip above its label.
+const DIAGRAM_LABELS = [
+  [129, 344, 77, 41],
+  [113, 618, 93, 42],
+  [103, 878, 103, 37],
+  [81, 1148, 125, 42],
+  [1618, 187, 66, 30],
+  [323, 344, 187, 42, 64],
+  [635, 616, 203, 42, 64],
+  [947, 887, 219, 41, 64],
+  [1276, 1160, 216, 41, 64],
+];
 
 function drawSkull(ctx) {
   ctx.save();
@@ -111,7 +125,33 @@ function createFaceTexture({ blank = false } = {}) {
   return texture;
 }
 
-function createDiagramTexture(blankMap, image) {
+function strengthenDiagramInk(ctx, left, top, width, height) {
+  const pixels = ctx.getImageData(left, top, width, height);
+  const { data } = pixels;
+  const ink = new Uint8Array(width * height);
+  for (let i = 0; i < ink.length; i++) {
+    const channel = i * 4;
+    ink[i] = Math.max(0, 235 - Math.max(data[channel], data[channel + 1], data[channel + 2]));
+  }
+
+  // Give thin strokes enough coverage to survive minification onto the 3D board.
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      const nearbyInk = Math.max(ink[i - 1], ink[i + 1], ink[i - width], ink[i + width]);
+      const stroke = Math.min(1, Math.max(ink[i], nearbyInk * 0.72) / 150);
+      const channel = i * 4;
+      const blue = THREE.MathUtils.smoothstep(data[channel + 2] - data[channel], 20, 110);
+      const brightness = 1 - Math.max(stroke * 0.82, blue * 0.34);
+      data[channel] *= brightness;
+      data[channel + 1] *= brightness;
+      data[channel + 2] *= brightness;
+    }
+  }
+  ctx.putImageData(pixels, left, top);
+}
+
+function createDiagramTextures(blankMap, image) {
   const canvas = document.createElement('canvas');
   const { width, height } = blankMap.image;
   canvas.width = width * 2;
@@ -128,15 +168,44 @@ function createDiagramTexture(blankMap, image) {
   const scale = Math.min(availableWidth / sourceWidth, availableHeight / sourceHeight);
   const imageWidth = sourceWidth * scale;
   const imageHeight = sourceHeight * scale;
+  const imageTop = (height - imageHeight) * 0.5;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(image, sourceX, sourceY, sourceWidth, sourceHeight,
-    inset, (height - imageHeight) * 0.5, imageWidth, imageHeight);
+    inset, imageTop, imageWidth, imageHeight);
+  strengthenDiagramInk(ctx, inset * 2, Math.floor(imageTop * 2), Math.ceil(imageWidth * 2), Math.ceil(imageHeight * 2));
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.name = 'FourOrdersOfDesign';
-  texture.colorSpace = blankMap.colorSpace;
-  texture.anisotropy = blankMap.anisotropy;
-  return texture;
+  const hiddenCanvas = document.createElement('canvas');
+  hiddenCanvas.width = canvas.width;
+  hiddenCanvas.height = canvas.height;
+  const hiddenCtx = hiddenCanvas.getContext('2d');
+  hiddenCtx.drawImage(canvas, 0, 0);
+  hiddenCtx.fillStyle = '#ffffff';
+  const textureScale = scale * 2;
+  for (const [x, y, labelWidth, labelHeight, sampleAbove = 0] of DIAGRAM_LABELS) {
+    const labelX = inset * 2 + (x - sourceX) * textureScale;
+    const labelY = imageTop * 2 + (y - sourceY) * textureScale;
+    const left = Math.floor(labelX);
+    const top = Math.floor(labelY);
+    const regionWidth = Math.ceil(labelX + labelWidth * textureScale) - left;
+    const regionHeight = Math.ceil(labelY + labelHeight * textureScale) - top;
+    if (sampleAbove > 0) {
+      const sampleTop = top - Math.round(sampleAbove * textureScale);
+      hiddenCtx.drawImage(canvas, left, sampleTop, regionWidth, regionHeight,
+        left, top, regionWidth, regionHeight);
+    } else {
+      hiddenCtx.fillRect(left, top, regionWidth, regionHeight);
+    }
+  }
+
+  const diagramMap = new THREE.CanvasTexture(canvas);
+  diagramMap.name = 'FourOrdersOfDesign';
+  const hiddenLabelsMap = new THREE.CanvasTexture(hiddenCanvas);
+  hiddenLabelsMap.name = 'FourOrdersOfDesignWithoutLabels';
+  for (const texture of [diagramMap, hiddenLabelsMap]) {
+    texture.colorSpace = blankMap.colorSpace;
+    texture.anisotropy = blankMap.anisotropy;
+  }
+  return { diagramMap, hiddenLabelsMap };
 }
 
 export async function createMeadowWarningSign() {
@@ -163,17 +232,50 @@ export async function createMeadowWarningSign() {
     mesh.receiveShadow = true;
     mesh.raycast = visibilityCheckedRaycast;
   }
-  let setWipeTime;
+  let setDiagramTime;
   try {
     const image = await new THREE.ImageLoader().loadAsync(DIAGRAM_URL.href);
     const blankMap = createFaceTexture({ blank: true });
+    const { diagramMap, hiddenLabelsMap } = createDiagramTextures(blankMap, image);
     const wipe = createBoardWipe(panel, face, {
-      fromMap: map, blankMap, toMap: createDiagramTexture(blankMap, image),
+      fromMap: map, blankMap, toMap: diagramMap,
       boardWidth: WIDTH, boardHeight: HEIGHT, surfaceZ: DEPTH * 0.5, name: 'LusoryAttitudeBoardEraser', margin: 0,
     });
-    setWipeTime = time => {
+    // Blend away scene lighting on the print as the eraser clears the board.
+    const chartLighting = { value: 0 };
+    const labelFade = { value: 0 };
+    for (const material of [face, edge]) {
+      material.onBeforeCompile = shader => {
+        shader.uniforms.uChartLighting = chartLighting;
+        shader.uniforms.uDiagramLabelFade = labelFade;
+        shader.uniforms.uDiagramWithoutLabels = { value: hiddenLabelsMap };
+        shader.fragmentShader = /* glsl */ `
+          uniform float uChartLighting;
+          #ifdef USE_MAP
+            uniform float uDiagramLabelFade;
+            uniform sampler2D uDiagramWithoutLabels;
+          #endif
+          ${shader.fragmentShader}
+        `.replace('#include <opaque_fragment>', /* glsl */ `
+          vec3 chartColor = diffuseColor.rgb;
+          #ifdef USE_MAP
+            if (uDiagramLabelFade > 0.0) {
+              vec3 withoutLabels = texture2D(uDiagramWithoutLabels, vMapUv).rgb;
+              chartColor = mix(chartColor, withoutLabels, uDiagramLabelFade);
+            }
+          #endif
+          outgoingLight = mix(outgoingLight, chartColor * 1.25, uChartLighting);
+          #include <opaque_fragment>
+        `);
+      };
+    }
+    setDiagramTime = time => {
       wipe(time);
       const whiten = THREE.MathUtils.smoothstep(time, 0, BOARD_ERASE_DURATION);
+      chartLighting.value = whiten;
+      labelFade.value = THREE.MathUtils.smoothstep(
+        time, BOARD_WIPE_DURATION, BOARD_WIPE_DURATION + DIAGRAM_LABEL_FADE_DURATION,
+      );
       edge.color.copy(warningEdgeColor).lerp(white, whiten);
       edge.emissive.setScalar(face.emissiveIntensity * whiten);
       edge.roughness = THREE.MathUtils.lerp(0.83, face.roughness, whiten);
@@ -182,5 +284,5 @@ export async function createMeadowWarningSign() {
   } catch (error) {
     console.warn('Could not load the Four Orders of Design diagram:', error);
   }
-  return { panel, stake, stakeLength: STAKE_LENGTH, setWipeTime };
+  return { panel, stake, stakeLength: STAKE_LENGTH, setDiagramTime };
 }

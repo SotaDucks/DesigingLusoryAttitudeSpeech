@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BOARD_ERASE_DURATION, BOARD_WIPE_DURATION } from './board-wipe.js';
 import { MEADOW_CRANE_DURATION } from './meadow-circle-act.js';
-import { createMeadowWarningSign } from './meadow-warning-sign.js';
+import { DIAGRAM_LABEL_FADE_DURATION, createMeadowWarningSign } from './meadow-warning-sign.js';
 import {
   copyPropTransform,
   createIdentityPropTransform,
@@ -32,6 +32,11 @@ const END_TIME = FIRST_DROP_DELAY + DROP_INTERVAL * (DEMO_PLACARDS.length - 1) +
 const WARNING_DELAY = 0.15;
 const WARNING_END_TIME = WARNING_DELAY + FALL_DURATION + SETTLE_DURATION;
 const WARNING_DIAGRAM_END_TIME = WARNING_END_TIME + BOARD_WIPE_DURATION;
+const WARNING_END_TIMES = {
+  printed: WARNING_END_TIME,
+  fourOrders: WARNING_DIAGRAM_END_TIME,
+  fourOrdersWithoutLabels: WARNING_DIAGRAM_END_TIME + DIAGRAM_LABEL_FADE_DURATION,
+};
 
 export async function createMeadowPlacards(clonePlacard) {
   const warningSign = await createMeadowWarningSign();
@@ -86,7 +91,7 @@ export async function createMeadowPlacards(clonePlacard) {
       ? Math.min(warningTargetTime, warningTime + dt)
       : Math.max(warningTargetTime, warningTime - dt * (warningTargetTime === 0 ? 1.6 : 1));
     const diagramTime = Math.max(0, warningTime - WARNING_END_TIME);
-    warningSign.setWipeTime?.(diagramTime);
+    warningSign.setDiagramTime?.(diagramTime);
 
     for (const { def, root, tip, stakeLength, mount, plantedMountRotation, delay, fallHeight, current, target } of boards.values()) {
       const boardTime = def.warning ? warningTime : time;
@@ -146,10 +151,7 @@ export async function createMeadowPlacards(clonePlacard) {
   function setMode(mode, { instant = false, props, warning } = {}) {
     const wasActive = active;
     active = mode === 'drop' || mode === 'planted';
-    warningTargetTime = 0;
-    if (active && warning) {
-      warningTargetTime = warning === 'fourOrders' ? WARNING_DIAGRAM_END_TIME : WARNING_END_TIME;
-    }
+    warningTargetTime = active ? (WARNING_END_TIMES[warning] ?? 0) : 0;
     if (instant) warningTime = warningTargetTime;
     if (active) {
       if (instant) time = END_TIME;
