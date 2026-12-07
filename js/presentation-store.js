@@ -77,14 +77,20 @@ async function loadFile() {
   }
 }
 
-export async function openPresentationStore() {
+export async function openPresentationStore(acts) {
   const { config, writable, unavailable } = await loadFile();
   const fromFileActs = extractActs(config);
   const draft = readDraft();
   let revision = config?.revision ?? null;
   let sentRevision = null;
   const matchesDraft = draft?.revision === revision || (revision && draft?.sentRevision === revision);
-  let pendingActs = matchesDraft ? extractActs(draft.changes) : {};
+  const actVersions = Object.fromEntries(acts.map(({ id, draftVersion = 1 }) => [id, draftVersion]));
+  const draftActs = matchesDraft ? extractActs(draft.changes) : {};
+  let pendingActs = Object.fromEntries(
+    Object.entries(draftActs).filter(([actId]) =>
+      Object.hasOwn(actVersions, actId) && (draft.actVersions?.[actId] ?? 1) === actVersions[actId]
+    )
+  );
   let initialActs = {};
   // Live merged per-act cache (isolated by actId -> { scene, textLayout, props })
   let actsCache = mergeActMaps(fromFileActs, pendingActs);
@@ -112,6 +118,7 @@ export async function openPresentationStore() {
         localStorage.setItem(DRAFT_KEY, JSON.stringify({
           revision,
           sentRevision,
+          actVersions,
           changes: { acts: mergedChanges },
         }));
       } else {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { BOARD_WIPE_DURATION, createBoardWipe } from './board-wipe.js';
 import { visibilityCheckedRaycast } from './prop-transforms.js';
 import { createRng } from './utils.js';
 
@@ -740,30 +741,10 @@ export async function createBogostSign() {
 
   const blankMap = createBogostPosterTexture({ blank: true });
   const darkPatternsMap = await createDarkPatternsFace(blankMap);
-  const canvas = document.createElement('canvas');
-  const { width, height } = map.image;
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  const wipeMap = new THREE.CanvasTexture(canvas);
-  wipeMap.colorSpace = THREE.SRGBColorSpace;
-  wipeMap.anisotropy = map.anisotropy;
-
-  const eraser = new THREE.Group();
-  eraser.name = 'BogostBoardEraser';
-  eraser.visible = false;
-  const felt = new THREE.Mesh(
-    new RoundedBoxGeometry(0.037, 0.068, 0.008, 2, 0.003),
-    new THREE.MeshStandardMaterial({ color: '#303432', roughness: 0.94 }),
-  );
-  const grip = new THREE.Mesh(
-    new RoundedBoxGeometry(0.039, 0.070, 0.016, 2, 0.005),
-    new THREE.MeshStandardMaterial({ color: '#b4804f', roughness: 0.76 }),
-  );
-  grip.position.z = 0.011;
-  grip.castShadow = true;
-  eraser.add(felt, grip);
-  board.add(eraser);
+  const setWipeTime = createBoardWipe(board, face, {
+    fromMap: map, blankMap, toMap: darkPatternsMap,
+    boardWidth: boardW, boardHeight: boardH, surfaceZ: 0.005, name: 'BogostBoardEraser',
+  });
 
   const handle = new THREE.Mesh(
     new RoundedBoxGeometry(0.012, 0.160, 0.012, 2, 0.0025),
@@ -780,69 +761,21 @@ export async function createBogostSign() {
     mesh.raycast = visibilityCheckedRaycast;
   });
 
-  const eraseDuration = 0.76;
-  const revealDuration = 0.18;
-  const transitionDuration = eraseDuration + revealDuration;
   let transitionTime = 0;
   let target = 0;
 
-  function renderFace() {
-    eraser.visible = transitionTime > 0 && transitionTime < eraseDuration;
-    if (transitionTime === 0 || transitionTime === transitionDuration) {
-      face.map = face.emissiveMap = transitionTime === 0 ? map : darkPatternsMap;
-      return;
-    }
-
-    face.map = face.emissiveMap = wipeMap;
-    wipeMap.needsUpdate = true;
-    if (!eraser.visible) {
-      const reveal = (transitionTime - eraseDuration) / revealDuration;
-      ctx.drawImage(blankMap.image, 0, 0);
-      ctx.save();
-      ctx.globalAlpha = THREE.MathUtils.smoothstep(reveal, 0, 1);
-      ctx.drawImage(darkPatternsMap.image, 0, 0);
-      ctx.restore();
-      return;
-    }
-
-    const progress = transitionTime / eraseDuration;
-    const margin = 42;
-    const span = width - 2 * margin;
-    const rowHeight = (height - 2 * margin) / 3;
-    const pass = Math.min(2, Math.floor(progress * 3));
-    const phase = progress * 3 - pass;
-    const sweep = THREE.MathUtils.smoothstep(phase, 0.02, 0.83);
-    const backwards = pass % 2 === 1;
-    const edge = span * sweep;
-    const x = margin + (backwards ? span - edge : edge);
-    const turn = pass < 2 ? THREE.MathUtils.smoothstep(phase, 0.83, 1) : 0;
-    const y = margin + (pass + 0.5 + turn) * rowHeight;
-
-    ctx.drawImage(map.image, 0, 0);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, width, margin + pass * rowHeight);
-    ctx.rect(backwards ? width - margin - edge : margin, margin + pass * rowHeight, edge, rowHeight + 1);
-    ctx.clip();
-    ctx.drawImage(blankMap.image, 0, 0);
-    ctx.restore();
-    const lift = Math.sin(Math.PI * turn) * 0.006;
-    eraser.position.set((x / width - 0.5) * boardW, (0.5 - y / height) * boardH, 0.010 + lift);
-    eraser.rotation.z = Math.sin(phase * Math.PI) * (backwards ? -0.14 : 0.14);
-  }
-
   function setFace(mode, { instant = false } = {}) {
-    target = mode === 'darkPatterns' ? transitionDuration : 0;
+    target = mode === 'darkPatterns' ? BOARD_WIPE_DURATION : 0;
     if (instant || !mode) {
       transitionTime = target;
-      renderFace();
+      setWipeTime(transitionTime);
     }
   }
 
   function update(dt) {
     if (dt <= 0 || transitionTime === target) return;
     transitionTime = target > transitionTime ? Math.min(target, transitionTime + dt) : Math.max(target, transitionTime - dt);
-    renderFace();
+    setWipeTime(transitionTime);
   }
 
   return { group: sign, setFace, update };

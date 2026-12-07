@@ -71,24 +71,24 @@ const ACTS = [
   {
     id: '14', label: '第 14 幕', title: '展板周围的小麦田圈', bookMode: 'fallen',
     grasshopperMode: 'idle', meadowCircle: true, innerMeadowCircle: true, placardMode: 'planted',
+    warningPlacard: 'printed',
     broccoliMode: 'hidden', lcdMode: 'game', inheritFromActId: '13', inheritLayoutAndProps: true,
     defaultSceneOverrides: {},
   },
   {
-    id: '15', label: '第 15 幕', title: 'Lusory attitude', bookMode: 'fallen',
+    id: '15', label: '第 15 幕', title: 'Four Orders of Design', bookMode: 'fallen',
     grasshopperMode: 'idle', meadowCircle: true, innerMeadowCircle: true, placardMode: 'planted',
-    warningPlacard: 'printed', broccoliMode: 'hidden', lcdMode: 'game',
-    inheritFromActId: '14', inheritLayoutAndProps: true, defaultSceneOverrides: {},
-  },
-  {
-    id: '16', label: '第 16 幕', title: 'Sea Hero Quest', bookMode: 'fallen',
-    grasshopperMode: 'idle', meadowCircle: true, innerMeadowCircle: true, placardMode: 'planted',
-    warningPlacard: 'tablet', broccoliMode: 'hidden', lcdMode: 'game',
-    inheritFromActId: '15', inheritLayoutAndProps: true, defaultSceneOverrides: {},
+    warningPlacard: 'fourOrders', broccoliMode: 'hidden', lcdMode: 'game',
+    inheritFromActId: '14', inheritLayoutAndProps: true, defaultTextLayout: [], draftVersion: 2,
+    defaultSceneOverrides: {
+      cameraOffsetX: -7.266, cameraOffsetY: -1.246, cameraOffsetZ: -8.866,
+      cameraYawOffset: 0.1878, cameraPitchOffset: 0.0552, cameraFov: 33,
+      cameraNoise: 0, parallaxStrength: 0,
+    },
   },
 ];
 
-const presentation = await openPresentationStore();
+const presentation = await openPresentationStore(ACTS);
 const stageEl = document.getElementById('presentation-stage');
 const coverOverlay = document.getElementById('cover-overlay');
 const scrimEl = document.querySelector('.editorial-scrim');
@@ -190,7 +190,7 @@ const PROP_GROUPS = [
   },
   ...MEADOW_PLACARDS.map(({ id, label, warning }) => ({
     id,
-    getLabel: actDef => (warning && actDef.warningPlacard === 'tablet' ? 'Sea Hero Quest 平板' : label),
+    getLabel: actDef => (warning && actDef.warningPlacard === 'fourOrders' ? 'Four Orders of Design 展板' : label),
     isActiveInAct: actDef => Boolean(actDef.placardMode && (!warning || actDef.warningPlacard) && meadowPlacards?.getObject(id)),
     getObject: () => meadowPlacards?.getObject(id) ?? null,
     getGizmoOrigin: (obj, tx, out) => obj.getWorldPosition(out),
@@ -252,7 +252,7 @@ function getActDefaults(actDef, fallbackScene) {
   const inherited = actDef.inheritLayoutAndProps ? presentation.getAct(actDef.inheritFromActId) : null;
   return {
     scene: { ...baseScene, ...actDef.defaultSceneOverrides },
-    textLayout: inherited?.textLayout ?? (actDef.id === '1' ? undefined : []),
+    textLayout: actDef.defaultTextLayout ?? inherited?.textLayout ?? (actDef.id === '1' ? undefined : []),
     props: inherited?.props,
   };
 }
@@ -818,11 +818,12 @@ async function init() {
       props: currentActProps,
     });
 
-    meadowPlacards = createMeadowPlacards(bookAct.clonePlacard);
+    meadowPlacards = await createMeadowPlacards(bookAct.clonePlacard);
     enableHeroShadowLayer(meadowPlacards.group);
     scene.add(meadowPlacards.group);
-    meadowPlacards.setMode(actDef.placardMode, {
-      instant: true, props: currentActProps, warning: actDef.warningPlacard,
+    const meadowActDef = ACTS[currentActIndex];
+    meadowPlacards.setMode(meadowActDef.placardMode, {
+      instant: true, props: currentActProps, warning: meadowActDef.warningPlacard,
     });
 
     // 7c. Act 7-10: Chocolate-jacketed Cool Broccoli smashing in off-camera onto the open book

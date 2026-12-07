@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { createMeadowVideoTablet } from './meadow-video-tablet.js';
+import { BOARD_ERASE_DURATION, createBoardWipe } from './board-wipe.js';
 import { visibilityCheckedRaycast } from './prop-transforms.js';
 import { createRng } from './utils.js';
 
 const WIDTH = 1.78;
 const HEIGHT = 1.10;
+const DEPTH = 0.072;
 const STAKE_LENGTH = 1.16;
+const DIAGRAM_URL = new URL('../assets/meadow/four-orders-of-design.png', import.meta.url);
 
 function drawSkull(ctx) {
   ctx.save();
@@ -57,11 +59,8 @@ function drawSkull(ctx) {
   ctx.restore();
 }
 
-function createFaceTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 632;
-  const ctx = canvas.getContext('2d');
+function drawWarningFace(ctx) {
+  const { canvas } = ctx;
   const paint = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
   paint.addColorStop(0, '#edbd54');
   paint.addColorStop(1, '#c88922');
@@ -77,7 +76,6 @@ function createFaceTexture() {
   ctx.lineWidth = 22;
   ctx.strokeRect(32, 32, 960, 568);
   drawSkull(ctx);
-
   ctx.fillStyle = '#242017';
   ctx.fillRect(43, 386, 938, 168);
   ctx.fillStyle = '#ffe2a0';
@@ -94,43 +92,95 @@ function createFaceTexture() {
       ctx.fill();
     }
   }
+}
+
+function createFaceTexture({ blank = false } = {}) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 632;
+  const ctx = canvas.getContext('2d');
+  if (blank) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  } else {
+    drawWarningFace(ctx);
+  }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
   return texture;
 }
 
-export function createMeadowWarningSign() {
+function createDiagramTexture(blankMap, image) {
+  const canvas = document.createElement('canvas');
+  const { width, height } = blankMap.image;
+  canvas.width = width * 2;
+  canvas.height = height * 2;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(2, 2);
+  ctx.drawImage(blankMap.image, 0, 0);
+
+  // Trim the outer whitespace around the full chart, including the time arrow.
+  const [sourceX, sourceY, sourceWidth, sourceHeight] = [76, 36, 1684, 1288];
+  const inset = 46;
+  const availableWidth = width * 2 / 3 - inset;
+  const availableHeight = height - 2 * inset;
+  const scale = Math.min(availableWidth / sourceWidth, availableHeight / sourceHeight);
+  const imageWidth = sourceWidth * scale;
+  const imageHeight = sourceHeight * scale;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, sourceX, sourceY, sourceWidth, sourceHeight,
+    inset, (height - imageHeight) * 0.5, imageWidth, imageHeight);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.name = 'FourOrdersOfDesign';
+  texture.colorSpace = blankMap.colorSpace;
+  texture.anisotropy = blankMap.anisotropy;
+  return texture;
+}
+
+export async function createMeadowWarningSign() {
   const map = createFaceTexture();
-  const edge = new THREE.MeshStandardMaterial({ color: '#3d362c', roughness: 0.83, metalness: 0.24 });
+  const warningEdgeColor = new THREE.Color('#3d362c');
+  const white = new THREE.Color(0xffffff);
+  const edge = new THREE.MeshStandardMaterial({ color: warningEdgeColor, roughness: 0.83, metalness: 0.24 });
   const face = new THREE.MeshStandardMaterial({
     map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.42, roughness: 0.86,
   });
-  const printedPanel = new THREE.Mesh(
-    new RoundedBoxGeometry(WIDTH, HEIGHT, 0.072, 3, 0.025),
+  const panel = new THREE.Mesh(
+    new RoundedBoxGeometry(WIDTH, HEIGHT, DEPTH, 3, 0.025),
     [edge, edge, edge, edge, face, edge],
   );
-  printedPanel.name = 'LusoryAttitudeWarningPanel';
-  const tablet = createMeadowVideoTablet(WIDTH, HEIGHT);
-  const panel = new THREE.Group();
-  panel.add(printedPanel, tablet.group);
+  panel.name = 'LusoryAttitudeWarningPanel';
   const stake = new THREE.Mesh(
     new RoundedBoxGeometry(0.105, STAKE_LENGTH, 0.095, 2, 0.013),
     new THREE.MeshStandardMaterial({ color: '#877250', roughness: 0.96 }),
   );
   stake.name = 'LusoryAttitudeWarningStake';
   stake.position.set(0, -0.19 - STAKE_LENGTH / 2, -0.033);
-  for (const mesh of [printedPanel, stake]) {
+  for (const mesh of [panel, stake]) {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.raycast = visibilityCheckedRaycast;
   }
-  return {
-    panel, stake, stakeLength: STAKE_LENGTH,
-    setTablet(active, options) {
-      printedPanel.visible = !active;
-      tablet.setActive(active, options);
-    },
-    updateTablet: tablet.update,
-  };
+  let setWipeTime;
+  try {
+    const image = await new THREE.ImageLoader().loadAsync(DIAGRAM_URL.href);
+    const blankMap = createFaceTexture({ blank: true });
+    const wipe = createBoardWipe(panel, face, {
+      fromMap: map, blankMap, toMap: createDiagramTexture(blankMap, image),
+      boardWidth: WIDTH, boardHeight: HEIGHT, surfaceZ: DEPTH * 0.5, name: 'LusoryAttitudeBoardEraser', margin: 0,
+    });
+    setWipeTime = time => {
+      wipe(time);
+      const whiten = THREE.MathUtils.smoothstep(time, 0, BOARD_ERASE_DURATION);
+      edge.color.copy(warningEdgeColor).lerp(white, whiten);
+      edge.emissive.setScalar(face.emissiveIntensity * whiten);
+      edge.roughness = THREE.MathUtils.lerp(0.83, face.roughness, whiten);
+      edge.metalness = 0.24 * (1 - whiten);
+    };
+  } catch (error) {
+    console.warn('Could not load the Four Orders of Design diagram:', error);
+  }
+  return { panel, stake, stakeLength: STAKE_LENGTH, setWipeTime };
 }
