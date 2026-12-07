@@ -407,7 +407,7 @@
         "book": {
           "dx": -0.1336,
           "dy": 0,
-          "dz": 0,
+          "dz": -1.1523,
           "rx": -0.0017,
           "ry": -0.002,
           "rz": 0,
@@ -416,9 +416,18 @@
         "carrierL": {
           "dx": -0.1281,
           "dy": 0,
-          "dz": -0.5094,
+          "dz": -1.7405,
           "rx": 0,
           "ry": 0.0518,
+          "rz": 0,
+          "scale": 1
+        },
+        "carrierR": {
+          "dx": -0.0831,
+          "dy": 0,
+          "dz": -1.4917,
+          "rx": 0,
+          "ry": 0,
           "rz": 0,
           "scale": 1
         }
@@ -719,10 +728,10 @@
       "textLayout": [
         {
           "kind": "text",
-          "text": "Lusory Attitude\nAKA\nPlayful Attitude\n\n\n“游戏态度”",
-          "markup": "Lusory Attitude<div>AKA</div><div>Playful Attitude</div><div><br></div><div>“游戏态度”</div>",
-          "xPct": 11.04812622561335,
-          "yPct": 24.290446385672176,
+          "text": "Lusory Attitude\n“游戏态度”",
+          "markup": "Lusory Attitude<div>“游戏态度”</div>",
+          "xPct": 10.865059165714538,
+          "yPct": 17.77976479869354,
           "widthVw": 29.259866326024387,
           "heightVh": null,
           "fontFamily": "jakarta",
@@ -749,10 +758,10 @@
         },
         {
           "kind": "text",
-          "text": "Lusory  Agreement\nAKA\nLusory Contract\n\n\n“游戏契约”",
-          "markup": "<div>Lusory  Agreement</div><div>AKA</div><div>Lusory Contract</div><div><br></div><div>“游戏契约”</div>",
-          "xPct": 49.695869991926635,
-          "yPct": 24.331137524683815,
+          "text": "Lusory  Agreement\n“游戏契约”",
+          "markup": "<div>Lusory  Agreement</div><div>“游戏契约”</div>",
+          "xPct": 15.599760152109702,
+          "yPct": 47.60682295631848,
           "widthVw": null,
           "heightVh": null,
           "fontFamily": "jakarta",
@@ -781,8 +790,8 @@
           "kind": "text",
           "text": "个体为了使某项游戏活动得以成立，而自愿接受低效规则与人为障碍的心理姿态\n（Suits, 1978）",
           "markup": "个体为了使某项游戏活动得以成立，而自愿接受低效规则与人为障碍的心理姿态<div>（Suits, 1978）</div>",
-          "xPct": 11.208308593632157,
-          "yPct": 57.210080780739894,
+          "xPct": 11.528673329669772,
+          "yPct": 31.73703969259296,
           "widthVw": 29.259866326024387,
           "heightVh": null,
           "fontFamily": "jakarta",
@@ -811,8 +820,8 @@
           "kind": "text",
           "text": "设计者向玩家发出“进入游戏态度”的邀约，玩家自愿接受人为限制，接受系统刻意设置的障碍或阻力，以换取（享受）游戏体验\n（Lars de Wildt, 2014）",
           "markup": "设计者向玩家发出“进入游戏态度”的邀约，玩家自愿接受人为限制，接受系统刻意设置的障碍或阻力，以换取（享受）游戏体验<div>（Lars de Wildt, 2014）</div>",
-          "xPct": 45.647667861366706,
-          "yPct": 56.92523349405372,
+          "xPct": 11.460026237457235,
+          "yPct": 61.482709363124805,
           "widthVw": 29.259866326024387,
           "heightVh": null,
           "fontFamily": "jakarta",
@@ -836,6 +845,66 @@
           "frameAnimStrength": 1,
           "frameAnimSpeed": 1,
           "id": "text-a345d0ae-d8f8-4860-abc1-f47abdad077b"
+        },
+        {
+          "kind": "text",
+          "text": "Suspension of Disbelieve\n“悬置怀疑”",
+          "markup": "<div>Suspension of Disbelieve</div><div>“悬置怀疑”</div>",
+          "xPct": 46.74392980023435,
+          "yPct": 17.617000242647006,
+          "widthVw": null,
+          "heightVh": null,
+          "fontFamily": "jakarta",
+          "fontSizeVw": 2.2,
+          "fontWeight": 500,
+          "italic": false,
+          "underline": false,
+          "align": "center",
+          "verticalAlign": "start",
+          "lineHeight": 1.5,
+          "letterSpacing": 0,
+          "textColor": "#1c2e26",
+          "opacity": 1,
+          "textGlowColor": "#fffcf0",
+          "textGlowOpacity": 0.42,
+          "textGlowRadius": 24,
+          "textShadowOpacity": 0.18,
+          "frameAnimEnabled": false,
+          "frameAnimColor": "#a4ea94",
+          "frameAnimOpacity": 0.86,
+          "frameAnimStrength": 1,
+          "frameAnimSpeed": 1,
+          "id": "text-f06631e1-1c91-485e-95a4-3ca9b679335b"
+        },
+        {
+          "kind": "text",
+          "text": "用户 (玩家) 自愿且暂时地搁置现实检验与理性怀疑，以维持沉浸感的“积极构建信任”\n（Murray, 1997）",
+          "markup": "<div>用户 (玩家) 自愿且暂时地搁置现实检验与理性怀疑<span>，以维持沉浸感的“积极构建信任”</span></div><div>（Murray, 1997）</div>",
+          "xPct": 45.35018781720909,
+          "yPct": 31.41150126689515,
+          "widthVw": 29.715390063532432,
+          "heightVh": null,
+          "fontFamily": "jakarta",
+          "fontSizeVw": 1.4302059496567507,
+          "fontWeight": 500,
+          "italic": false,
+          "underline": false,
+          "align": "center",
+          "verticalAlign": "start",
+          "lineHeight": 1.5,
+          "letterSpacing": 0,
+          "textColor": "#1c2e26",
+          "opacity": 1,
+          "textGlowColor": "#fffcf0",
+          "textGlowOpacity": 0.42,
+          "textGlowRadius": 24,
+          "textShadowOpacity": 0.18,
+          "frameAnimEnabled": false,
+          "frameAnimColor": "#a4ea94",
+          "frameAnimOpacity": 0.86,
+          "frameAnimStrength": 1,
+          "frameAnimSpeed": 1,
+          "id": "text-3f23d00d-8b14-49a9-b3c2-0894fcab4a51"
         }
       ]
     },
@@ -2113,7 +2182,7 @@
       "textLayout": [
         {
           "kind": "text",
-          "text": "1.  Endogenous Fantasy  设计符合语境的内生幻想 ",
+          "text": "1.  Endogenous Fantasy  设计符合语境的 '内生幻想' ",
           "markup": null,
           "xPct": 8.732256018597147,
           "yPct": 16.332645668503226,
@@ -2203,5 +2272,5 @@
       }
     }
   },
-  "revision": "af2ab48b-1536-48c4-9ab5-339c907cd0fe"
+  "revision": "3b536e84-20a8-44ce-9b14-20f3d2cd6921"
 }
