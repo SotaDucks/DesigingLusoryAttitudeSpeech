@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@200;300;400;500&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
 
@@ -33,6 +33,106 @@
 
     <!-- Soft atmospheric left vignette enhancing typography legibility without boxing the 3D scene -->
     <div class="editorial-scrim" aria-hidden="true"></div>
+
+    <!-- Act 18 post-clear whiteout transition & lower full-width cropped pixel GIF showcase -->
+    <div class="act18-ending-overlay" id="act18-ending-overlay" aria-hidden="true">
+      <div class="act18-gif-frame">
+        <img
+          class="act18-gif-img"
+          id="act18-gif-img"
+          src="./assets/gameboy/act18-ending.gif"
+          data-fallback="./assets/gameboy/act18-ending-preview.jpg"
+          alt="Act 18 pixel ending animation"
+          decoding="async"
+        />
+      </div>
+    </div>
+
+    <!-- Act 19 "我反对！" white-stage showcase & frantic slipper/cockroach throwing animation -->
+    <div class="act19-objection-overlay" id="act19-objection-overlay" aria-hidden="true">
+      <div class="act19-stage-content">
+        <figure class="act19-gafa-card">
+          <img
+            class="act19-gafa-img"
+            src="./assets/act19/gafa-call.jpg"
+            alt="GAFA co-design video call session"
+            decoding="async"
+          />
+        </figure>
+
+        <figure class="act19-portrait-card">
+          <img
+            class="act19-portrait-img"
+            src="./assets/act19/portrait-mosaic.png?v=3"
+            alt="Portrait with mosaicked eyes and nose"
+            decoding="async"
+          />
+        </figure>
+
+        <div class="act19-objection-box" aria-hidden="true">
+          <img
+            class="act19-box-bg"
+            src="./assets/act19/objection-box.png"
+            alt=""
+            decoding="async"
+          />
+          <span class="act19-box-title">我反对！</span>
+          <div class="act19-box-btn act19-box-btn-slipper">
+            <img src="./assets/act19/slipper.png" alt="拖鞋" decoding="async" />
+          </div>
+          <div class="act19-box-btn act19-box-btn-cockroach">
+            <img src="./assets/act19/cockroach.png" alt="蟑螂" decoding="async" />
+          </div>
+        </div>
+      </div>
+
+      <canvas class="act19-fx-canvas" id="act19-fx-canvas"></canvas>
+    </div>
+
+    <!-- Act 20 Scroll Dive continuous auto-loop video showcase -->
+    <div class="act20-scrolldive-overlay" id="act20-scrolldive-overlay" aria-hidden="true">
+      <div class="act20-atmosphere">
+        <canvas class="act20-ambient-canvas"></canvas>
+      </div>
+
+      <div class="act20-demo-grid">
+        <div class="act20-video-stage">
+          <div class="act20-video-wrap">
+            <video
+              class="act20-video"
+              src="./assets/act20/ScrollDiveVideoDemo.mp4"
+              poster="./assets/act20/01-before-dive.jpg"
+              preload="metadata"
+              muted
+              loop
+              playsinline
+            ></video>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Act 21 IMG_1356 continuous auto-loop video showcase -->
+    <div class="act20-scrolldive-overlay act21-video-overlay" id="act21-video-overlay" aria-hidden="true">
+      <div class="act20-atmosphere">
+        <canvas class="act20-ambient-canvas"></canvas>
+      </div>
+
+      <div class="act20-demo-grid">
+        <div class="act20-video-stage act21-video-stage">
+          <div class="act20-video-wrap">
+            <video
+              class="act20-video"
+              src="./assets/IMG_1356.MP4"
+              preload="metadata"
+              muted
+              loop
+              playsinline
+            ></video>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <main class="cover-overlay" id="cover-overlay" aria-label="Presentation cover"></main>
   </div>

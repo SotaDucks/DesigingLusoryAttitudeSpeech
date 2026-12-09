@@ -208,7 +208,7 @@ function createInteractiveLcdScreen() {
   }
 
   const state = {
-    mode: 'game',       // target mode: 'game' | 'intro'
+    mode: 'game',       // target mode: 'game' | 'intro' | 'sprintClear'
     shownMode: 'game',  // currently displayed mode (flips cleanly mid-wipe!)
     wipeTimer: 0,       // > 0 while playing retro LCD shutter transition
     wipeDuration: 0.36,
@@ -220,6 +220,17 @@ function createInteractiveLcdScreen() {
     photoReveal: 0,     // 0 = pure DMG-01 pixel portrait, 1 = full true-color normal photo
     glitchIntensity: 0, // 0..1 LCD bug/tear jitter strength during top->bottom glitch refresh
     glitchSeed: 1,
+    // Act 18 sprint & Stage Clear finale state
+    finaleActive: false,
+    finaleSprinting: false,
+    finaleProgress: 0,
+    finaleCleared: false,
+    finaleClearTime: 0,
+    finaleClearFlash: 0,
+    finaleExtraHop: 0,
+    finaleExtraHopVy: 0,
+    finaleBurstTimer: 0,
+    closeupFactor: 0,
     forceRedraw: true,
     scroll: 0,
     score: 120,
@@ -247,10 +258,16 @@ function createInteractiveLcdScreen() {
   };
 
   function setMode(nextMode, { instant = false } = {}) {
-    const target = nextMode === 'intro' ? 'intro' : 'game';
+    const target = nextMode === 'intro' ? 'intro' : nextMode === 'sprintClear' ? 'sprintClear' : 'game';
     if (!instant && target === state.mode) return;
+    const prevMode = state.mode;
     state.mode = target;
-    if (instant) {
+    // Going between 'game' and 'sprintClear' is the same mini-game — never trigger an LCD shutter wipe!
+    const isSameGameWorld =
+      (prevMode === 'game' && target === 'sprintClear') ||
+      (prevMode === 'sprintClear' && target === 'game');
+
+    if (instant || isSameGameWorld) {
       state.shownMode = target;
       state.wipeTimer = 0;
       state.introSweepElapsed = 0;
@@ -265,6 +282,16 @@ function createInteractiveLcdScreen() {
         state.introPhaseTimer = INTRO_INITIAL_HOLD;
         state.photoReveal = 0;
       }
+      if (target !== 'sprintClear') {
+        state.finaleActive = false;
+        state.finaleSprinting = false;
+        state.finaleProgress = 0;
+        state.finaleCleared = false;
+        state.finaleClearTime = 0;
+        state.finaleClearFlash = 0;
+        state.finaleExtraHop = 0;
+        state.finaleExtraHopVy = 0;
+      }
       state.forceRedraw = true;
       return;
     }
@@ -278,12 +305,46 @@ function createInteractiveLcdScreen() {
     state.forceRedraw = true;
   }
 
+  function setFinaleProgress({ active = false, sprinting = false, sprintProgress = 0, cleared = false, instant = false } = {}) {
+    const wasCleared = state.finaleCleared;
+    state.finaleActive = Boolean(active);
+    state.finaleSprinting = Boolean(active && sprinting && !cleared);
+    state.finaleProgress = THREE.MathUtils.clamp(sprintProgress, 0, 1);
+    state.finaleCleared = Boolean(active && cleared);
+
+    if (!active) {
+      state.finaleClearTime = 0;
+      state.finaleClearFlash = 0;
+      state.finaleExtraHop = 0;
+      state.finaleExtraHopVy = 0;
+      state.finaleBurstTimer = 0;
+    } else if (state.finaleCleared && !wasCleared) {
+      state.finaleClearTime = instant ? 1.15 : 0;
+      state.finaleClearFlash = instant ? 0 : 1.0;
+      state.finaleExtraHop = 0;
+      state.finaleExtraHopVy = 0;
+      state.finaleBurstTimer = 0;
+    } else if (!state.finaleCleared) {
+      state.finaleClearTime = 0;
+      state.finaleClearFlash = 0;
+    }
+    state.forceRedraw = true;
+  }
+
+  function setCloseupFactor(amount) {
+    const clamped = THREE.MathUtils.clamp(amount || 0, 0, 1);
+    if (Math.abs(clamped - state.closeupFactor) > 1e-4) {
+      state.closeupFactor = clamped;
+      state.forceRedraw = true;
+    }
+  }
+
   function px(x, y, w, h, color) {
     ctx.fillStyle = color;
     ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
   }
 
-  // Tiny crisp 3x5 pixel digits for score HUD
+  // Tiny crisp 3x5 pixel digits & uppercase glyphs for HUD / sprint / Stage Clear banners
   const DIGITS = {
     '0': ['111', '101', '101', '101', '111'],
     '1': ['010', '110', '010', '010', '111'],
@@ -296,13 +357,31 @@ function createInteractiveLcdScreen() {
     '8': ['111', '101', '111', '101', '111'],
     '9': ['111', '101', '111', '001', '111'],
     '+': ['000', '010', '111', '010', '000'],
+    '!': ['010', '010', '010', '000', '010'],
+    ' ': ['000', '000', '000', '000', '000'],
+    'A': ['010', '101', '111', '101', '101'],
+    'C': ['111', '100', '100', '100', '111'],
+    'D': ['110', '101', '101', '101', '110'],
+    'E': ['111', '100', '110', '100', '111'],
+    'G': ['111', '100', '101', '101', '111'],
+    'H': ['101', '101', '111', '101', '101'],
+    'I': ['111', '010', '010', '010', '111'],
     'L': ['100', '100', '100', '100', '111'],
-    'U': ['101', '101', '101', '101', '111'],
-    'S': ['111', '100', '111', '001', '111'],
+    'N': ['111', '101', '101', '101', '101'],
     'O': ['111', '101', '101', '101', '111'],
+    'P': ['111', '101', '111', '100', '100'],
     'R': ['110', '101', '110', '101', '101'],
+    'S': ['111', '100', '111', '001', '111'],
+    'T': ['111', '010', '010', '010', '010'],
+    'U': ['101', '101', '101', '101', '111'],
+    'V': ['101', '101', '101', '101', '010'],
+    'W': ['101', '101', '101', '111', '101'],
     'Y': ['101', '101', '010', '010', '010'],
   };
+
+  function measurePixelText(text, scale = 2) {
+    return text.length > 0 ? text.length * 4 * scale - scale : 0;
+  }
 
   function drawPixelText(text, x, y, scale = 2, color = C3) {
     let cx = x;
@@ -353,6 +432,16 @@ function createInteractiveLcdScreen() {
     if (state.shownMode === 'intro') {
       state.introSparkle = 1.0;
       state.pressFlash = 0.65;
+      return;
+    }
+    if (state.finaleActive) {
+      // During Act 18's choreographed sprint, keep the run deterministic; once cleared, clicking triggers a joyful extra hop & firework!
+      if (state.finaleCleared) {
+        state.finaleExtraHopVy = 126;
+        state.finaleBurstTimer = 1.0;
+        state.hopSparkle = 1.0;
+      }
+      state.pressFlash = 0.7;
       return;
     }
     if (state.hopperY <= 1) {
@@ -534,6 +623,332 @@ function createInteractiveLcdScreen() {
     }
   }
 
+  function drawPixelFirework(cx, cy, phase) {
+    if (phase <= 0 || phase >= 1) return;
+    const r = phase * 12;
+    const dirs = [
+      [1, 0], [-1, 0], [0, 1], [0, -1],
+      [0.72, 0.72], [-0.72, 0.72], [0.72, -0.72], [-0.72, -0.72],
+    ];
+    const col = phase < 0.55 ? C3 : C2;
+    for (const [dx, dy] of dirs) {
+      px(cx + dx * r, cy + dy * r, 2, 2, col);
+      if (phase > 0.22 && phase < 0.78) {
+        px(cx + dx * r * 0.55, cy + dy * r * 0.55, 2, 2, C1);
+      }
+    }
+    if (phase < 0.32) {
+      px(cx - 1, cy - 1, 3, 3, C0);
+    }
+  }
+
+  function drawFinishFlagpole(goalX, flagWaveTime, flagRaised = 1) {
+    const poleX = Math.round(goalX);
+    if (poleX < -24 || poleX > W + 24) return;
+
+    // Checkered stone pedestal at ground line (y = 108..114)
+    px(poleX - 6, 108, 14, 6, C3);
+    px(poleX - 4, 110, 4, 2, C0);
+    px(poleX + 2, 110, 4, 2, C0);
+    px(poleX - 2, 112, 4, 2, C1);
+
+    // Tall crisp flagpole (y = 66..108)
+    px(poleX, 66, 2, 42, C3);
+    px(poleX + 2, 68, 1, 40, C2);
+
+    // Glowing finial orb at top of pole
+    px(poleX - 1, 62, 4, 4, C3);
+    px(poleX, 63, 2, 2, C0);
+
+    // Fluttering retro checkered & star victory flag
+    const flagTop = Math.round(92 - flagRaised * 24);
+    const waveA = Math.sin(flagWaveTime * 9.5) > 0 ? 1 : 0;
+    const waveB = Math.cos(flagWaveTime * 9.5 + 1.1) > 0 ? 1 : 0;
+    // Flag cloth (18x11 pixel pennant)
+    px(poleX + 2, flagTop, 6, 11, C3);
+    px(poleX + 8, flagTop + waveA, 6, 11, C3);
+    px(poleX + 14, flagTop + waveB, 5, 9, C3);
+    // Bright pixel emblem & checkered edge inside flag
+    px(poleX + 4, flagTop + 2, 2, 2, C0);
+    px(poleX + 4, flagTop + 6, 2, 2, C0);
+    px(poleX + 9, flagTop + 3 + waveA, 4, 5, C0);
+    px(poleX + 10, flagTop + 4 + waveA, 2, 3, C2);
+    px(poleX + 15, flagTop + 2 + waveB, 2, 2, C1);
+    px(poleX + 15, flagTop + 5 + waveB, 2, 2, C0);
+  }
+
+  function drawVictoryTrophy(tx) {
+    const x = Math.round(tx);
+    if (x < -16 || x > W + 16) return;
+    // Pedestal base (y = 109..114)
+    px(x, 110, 12, 4, C3);
+    px(x + 2, 108, 8, 2, C2);
+    // Stem
+    px(x + 5, 104, 2, 4, C3);
+    // Cup bowl (y = 95..104)
+    px(x + 2, 95, 8, 9, C3);
+    px(x + 3, 96, 6, 6, C1);
+    px(x + 4, 97, 2, 4, C0);
+    // Handles
+    px(x, 97, 2, 4, C3);
+    px(x + 10, 97, 2, 4, C3);
+  }
+
+  function drawSprintClearGame(elapsed) {
+    ctx.save();
+    ctx.scale(3, 3); // 160x144 -> 480x432 exact crisp 3x pixels!
+    ctx.imageSmoothingEnabled = false;
+
+    const p = state.finaleProgress;
+    const isCleared = state.finaleCleared;
+    const isSprinting = state.finaleSprinting;
+    const clearT = state.finaleClearTime;
+
+    // 1. Background sky fill
+    px(0, 0, W, H, C0);
+
+    // 2. Top retro HUD bar (visible from afar during fly-in; crops out smoothly at full-screen 16:9 zoom)
+    px(0, 0, W, 20, C1);
+    px(0, 20, W, 2, C2);
+    drawPixelText('LUSORY', 8, 5, 2, C3);
+    const displayScore = isCleared
+      ? 1500
+      : Math.min(1490, 120 + Math.floor(p * 1380 / 10) * 10);
+    drawPixelText(String(displayScore).padStart(4, '0'), W - 40, 5, 2, C3);
+
+    // 3. Pixel clouds
+    for (const cl of state.clouds) {
+      px(cl.x, cl.y, cl.w, 6, C1);
+      px(cl.x + 4, cl.y - 4, cl.w - 8, 4, C1);
+    }
+
+    // 4. Rolling distant pixel hills
+    const hillShift = ((state.scroll * 0.35) % 80 + 80) % 80;
+    for (let hx = -80; hx < W + 80; hx += 80) {
+      const bx = hx - hillShift;
+      px(bx + 10, 96, 56, 18, C1);
+      px(bx + 20, 88, 36, 8, C1);
+      px(bx + 28, 84, 20, 4, C1);
+    }
+
+    // 5. Pixel grass ground & tufts
+    px(0, 114, W, 30, C2);
+    px(0, 114, W, 3, C3);
+    const groundShift = ((state.scroll % 16) + 16) % 16;
+    for (let gx = -16; gx < W + 16; gx += 16) {
+      const rx = gx - groundShift;
+      px(rx + 2, 110, 2, 4, C2);
+      px(rx + 6, 111, 2, 3, C2);
+      px(rx + 4, 122, 6, 2, C1);
+      px(rx + 12, 130, 4, 2, C3);
+    }
+
+    if (isCleared) {
+      // === STAGE CLEAR CELEBRATION SCENE (perfectly framed in 16:9 visible band x:[4..156], y:[37..123]) ===
+      drawVictoryTrophy(24);
+      drawFinishFlagpole(122, elapsed, 1);
+
+      // Rhythmic pixel fireworks bursting in upper left & right sky
+      const fw1 = (clearT * 0.78) % 1;
+      const fw2 = (clearT * 0.78 + 0.48) % 1;
+      drawPixelFirework(19, 54, fw1);
+      drawPixelFirework(141, 56, fw2);
+      if (state.finaleBurstTimer > 0.02) {
+        drawPixelFirework(80, 78, 1 - state.finaleBurstTimer);
+      }
+
+      // Gently drifting celebratory pixel confetti specks
+      for (let i = 0; i < 8; i++) {
+        const cx = 14 + ((i * 21 + Math.floor(clearT * 14)) % 132);
+        const cy = 41 + ((i * 17 + Math.floor(clearT * (10 + (i % 3) * 4))) % 66);
+        // Keep confetti outside the center STAGE CLEAR box for crystal legibility
+        if (cx > 23 && cx < 137 && cy > 41 && cy < 74) continue;
+        px(cx, cy, 2, 2, i % 2 === 0 ? C2 : C3);
+      }
+
+      // Joyful looping victory bounce for the little pixel grasshopper!
+      const hopArc = Math.abs(Math.sin(clearT * 5.4)) * 12;
+      const totalHop = Math.min(26, hopArc + state.finaleExtraHop);
+      const ghX = 64;
+      const ghY = 100 - totalHop;
+      if (totalHop > 2) {
+        px(ghX + 6, 113, 14, 2, C3);
+      }
+      drawPixelGrasshopper(ghX, ghY, Math.floor(clearT * 10) % 2 === 0, totalHop > 3.5);
+
+      // Twinkling celebratory sparkles around the victorious grasshopper
+      drawPixelSparkle(ghX - 6, ghY + 1, (Math.sin(clearT * 6.5) + 1) * 0.5, C3);
+      drawPixelSparkle(ghX + 28, ghY - 2, (Math.cos(clearT * 6.5) + 1) * 0.5, C2);
+
+      // Classic DMG-01 Double-Bordered "STAGE CLEAR!" Victory Banner (x: 25..135, y: 43..72)
+      const boxX = 25;
+      const boxY = 43;
+      const boxW = 110;
+      const boxH = 29;
+      px(boxX + 2, boxY + 2, boxW, boxH, C2); // crisp retro drop shadow
+      px(boxX, boxY, boxW, boxH, C3);         // outer dark border
+      px(boxX + 2, boxY + 2, boxW - 4, boxH - 4, C0); // bright olive interior
+      px(boxX + 3, boxY + 3, boxW - 6, 1, C2);
+      px(boxX + 3, boxY + boxH - 4, boxW - 6, 1, C2);
+
+      const title = 'STAGE CLEAR!';
+      const titleW = measurePixelText(title, 2);
+      drawPixelText(title, Math.round(W * 0.5 - titleW * 0.5), boxY + 6, 2, C3);
+
+      const scoreLabel = 'SCORE 1500';
+      const scoreW = measurePixelText(scoreLabel, 1);
+      const scoreX = Math.round(W * 0.5 - scoreW * 0.5);
+      drawPixelText(scoreLabel, scoreX, boxY + 19, 1, C2);
+
+      // Cute flanking pixel stars inside the banner
+      const starBlink = Math.sin(clearT * 7.2) > -0.35;
+      if (starBlink) {
+        for (const sx of [scoreX - 11, scoreX + scoreW + 5]) {
+          px(sx + 2, boxY + 19, 1, 5, C3);
+          px(sx, boxY + 21, 5, 1, C3);
+          px(sx + 1, boxY + 20, 3, 3, C2);
+        }
+      }
+
+      // Brief crisp DMG-01 victory flash right on crossing the finish line
+      if (state.finaleClearFlash > 0.05) {
+        ctx.fillStyle = `rgba(218, 240, 146, ${(state.finaleClearFlash * 0.72).toFixed(3)})`;
+        ctx.fillRect(0, 0, W, H);
+      }
+
+      ctx.restore();
+      return;
+    }
+
+    // === RAPID SPRINT COURSE (choreographed deterministic speedrun synced to camera zoom!) ===
+    const sprintIntensity = isSprinting ? Math.min(1, p * 4.5) : 0;
+
+    // Kinetic horizontal speed-lines streaking across the sky during turbo sprint!
+    if (sprintIntensity > 0.05) {
+      const lineBands = [44, 53, 64, 76, 90, 102];
+      for (let i = 0; i < lineBands.length; i++) {
+        const speedMul = 220 + (i % 3) * 65;
+        const len = 14 + (i % 3) * 10;
+        const lx = W - (((elapsed * speedMul + i * 47) % (W + 48)) - 12);
+        px(lx, lineBands[i], len * sprintIntensity, 1, i % 2 === 0 ? C1 : C2);
+      }
+    }
+
+    // Compute grasshopper sprint X position & heroic choreographed obstacle leaps
+    const ghX = isSprinting
+      ? 28 + Math.min(1, p / 0.75) * 20 + Math.max(0, (p - 0.75) / 0.25) * 16
+      : 28;
+
+    // Choreographed blazing-fast 0.50s sprint hurdles & bonus stars
+    const courseItems = [
+      { kind: 'stone', triggerP: 0.26 },
+      { kind: 'star', triggerP: 0.28 },
+      { kind: 'stone', triggerP: 0.55 },
+      { kind: 'star', triggerP: 0.57 },
+    ];
+
+    let choreoHopY = 0;
+    if (isSprinting) {
+      // Snappy turbo hurdle leaps over the sprint stones
+      for (const tp of [0.26, 0.55]) {
+        const d = (p - tp) / 0.11;
+        if (Math.abs(d) < 1) {
+          choreoHopY = Math.max(choreoHopY, (1 - d * d) * 24);
+        }
+      }
+      // Heroic final leap straight toward the checkered finish flagpole!
+      if (p > 0.76) {
+        const u = (p - 0.76) / 0.24;
+        choreoHopY = Math.max(choreoHopY, Math.sin(u * Math.PI) * 28);
+      }
+
+      // Render sprint course stones & collectible stars zooming past at high speed
+      for (const item of courseItems) {
+        const relP = item.triggerP - p;
+        const ix = ghX + 12 + relP * 320;
+        if (ix < -18 || ix > W + 18) continue;
+        if (item.kind === 'stone') {
+          px(ix, 104, 12, 10, C3);
+          px(ix + 2, 102, 8, 2, C3);
+          px(ix + 2, 104, 4, 4, C2);
+        } else {
+          if (relP > -0.02) {
+            const bob = Math.sin(elapsed * 16 + item.triggerP * 30) * 2.5;
+            const sy = 74 + bob;
+            px(ix + 4, sy, 2, 10, C3);
+            px(ix, sy + 4, 10, 2, C3);
+            px(ix + 2, sy + 2, 6, 6, C2);
+            px(ix + 4, sy + 4, 2, 2, C0);
+          } else if (relP > -0.14) {
+            const burst = (-relP - 0.02) / 0.12;
+            drawPixelText('+100', ghX + 10, 70 - burst * 12, 1, C3);
+            px(ghX + 24 + burst * 10, 74 - burst * 6, 2, 2, C3);
+            px(ghX + 18 - burst * 8, 72 - burst * 8, 2, 2, C2);
+          }
+        }
+      }
+
+      // Finish Flagpole & Trophy zooming into view during the second half of the 0.50s dash
+      if (p > 0.50) {
+        const goalU = THREE.MathUtils.clamp((p - 0.50) / 0.50, 0, 1);
+        const goalX = THREE.MathUtils.lerp(W + 26, 122, goalU);
+        drawFinishFlagpole(goalX, elapsed, Math.min(1, goalU * 1.15));
+      }
+      if (p > 0.72) {
+        const trophyU = THREE.MathUtils.clamp((p - 0.72) / 0.28, 0, 1);
+        drawVictoryTrophy(THREE.MathUtils.lerp(-20, 24, trophyU));
+      }
+    } else {
+      // Pre-sprint (during initial fly-in to Game Boy): render normal live obstacles
+      for (const obs of state.obstacles) {
+        if (obs.kind === 'stone') {
+          px(obs.x, 104, 12, 10, C3);
+          px(obs.x + 2, 102, 8, 2, C3);
+          px(obs.x + 2, 104, 4, 4, C2);
+        } else {
+          const bob = Math.sin(elapsed * 5 + obs.x) * 3;
+          const sy = 78 + bob;
+          px(obs.x + 4, sy, 2, 10, C3);
+          px(obs.x, sy + 4, 10, 2, C3);
+          px(obs.x + 2, sy + 2, 6, 6, C2);
+          px(obs.x + 4, sy + 4, 2, 2, C0);
+        }
+      }
+    }
+
+    const activeHopY = isSprinting ? choreoHopY : state.hopperY;
+    const legRate = isSprinting ? 26 : 7;
+    const legFrame = Math.floor(elapsed * legRate) % 2 === 0;
+    const ghY = 100 - activeHopY;
+
+    // Sprint dust puffs & afterimage motion trail behind the sprinting grasshopper!
+    if (isSprinting && sprintIntensity > 0.15) {
+      // Subtle pixel speed-ghost streaks behind the body
+      px(ghX - 7, ghY + 4, 5, 2, C1);
+      px(ghX - 11, ghY + 7, 7, 2, C2);
+      px(ghX - 5, ghY + 10, 4, 1, C1);
+      if (activeHopY < 2.5) {
+        const puff = (elapsed * 16) % 1;
+        px(ghX - 4 - puff * 10, 110 - puff * 4, 4, 4, C1);
+        px(ghX - 10 - puff * 14, 111 - puff * 2, 3, 3, C2);
+      }
+    }
+
+    if (activeHopY > 2) {
+      px(ghX + 6, 113, 14, 2, C3);
+    }
+    drawPixelGrasshopper(ghX, ghY, legFrame, activeHopY > 3);
+
+    // Punchy "GO!!" kick-off callout right as the rapid sprint ignites!
+    if (isSprinting && p < 0.17) {
+      const u = p / 0.17;
+      const calloutY = Math.round(74 - u * 10);
+      drawPixelText('GO!', Math.round(ghX + 2), calloutY, 2, C3);
+    }
+
+    ctx.restore();
+  }
+
   function drawMiniGame(elapsed) {
     ctx.save();
     ctx.scale(3, 3); // 160x144 -> 480x432 exact crisp 3x pixels!
@@ -706,9 +1121,26 @@ function createInteractiveLcdScreen() {
     const isSweeping =
       state.shownMode === 'intro' &&
       (state.introPhase === 'init_up' || state.introPhase === 'glitch_pulse');
+    const isHighRateFinale = state.shownMode === 'sprintClear' && state.finaleActive;
 
     // Physics & background motion
-    state.scroll += dt * 34;
+    const scrollSpeed = state.finaleActive
+      ? (state.finaleCleared ? 0 : state.finaleSprinting ? 260 : 42)
+      : 34;
+    state.scroll += dt * scrollSpeed;
+    if (state.finaleCleared) {
+      state.finaleClearTime += dt;
+      state.finaleClearFlash = Math.max(0, state.finaleClearFlash - dt * 4.2);
+      state.finaleBurstTimer = Math.max(0, state.finaleBurstTimer - dt * 1.4);
+      if (state.finaleExtraHop > 0 || state.finaleExtraHopVy > 0) {
+        state.finaleExtraHop += state.finaleExtraHopVy * dt;
+        state.finaleExtraHopVy -= 360 * dt;
+        if (state.finaleExtraHop < 0) {
+          state.finaleExtraHop = 0;
+          state.finaleExtraHopVy = 0;
+        }
+      }
+    }
     if (state.hopperY > 0 || state.hopperVy > 0) {
       state.hopperY += state.hopperVy * dt;
       state.hopperVy -= 340 * dt;
@@ -721,9 +1153,10 @@ function createInteractiveLcdScreen() {
     state.introSparkle = Math.max(0, state.introSparkle - dt * 2.0);
     state.pressFlash = Math.max(0, state.pressFlash - dt * 3.5);
 
+    const obstacleSpeed = state.finaleActive && state.finaleSprinting ? 185 : 38;
     for (const obs of state.obstacles) {
-      obs.x -= dt * 38;
-      if (obs.kind === 'stone' && obs.x > 54 && obs.x < 64 && state.hopperY < 2) {
+      obs.x -= dt * obstacleSpeed;
+      if (!state.finaleActive && obs.kind === 'stone' && obs.x > 54 && obs.x < 64 && state.hopperY < 2) {
         state.hopperVy = 115;
       }
       if (obs.x < -18) {
@@ -732,8 +1165,9 @@ function createInteractiveLcdScreen() {
       }
     }
 
+    const cloudSpeed = state.finaleActive ? (state.finaleCleared ? 5 : state.finaleSprinting ? 48 : 10) : 8;
     for (const cl of state.clouds) {
-      cl.x -= dt * 8;
+      cl.x -= dt * cloudSpeed;
       if (cl.x + cl.w < -4) cl.x = W + 10;
     }
     for (const cl of state.introClouds) {
@@ -747,16 +1181,27 @@ function createInteractiveLcdScreen() {
       if (state.popups[i].life <= 0) state.popups.splice(i, 1);
     }
 
-    // Throttle crisp retro LCD redraw to ~24 FPS (full 60 FPS during mode wipe & up/down photo refresh!)
+    // Throttle crisp retro LCD redraw to ~24 FPS (full 60 FPS during mode wipe, photo refresh & Act 18 sprint/clear!)
     accum += dt;
-    if (!state.forceRedraw && state.wipeTimer <= 0 && !isSweeping && accum < 1 / 24) {
-      return { flash: state.pressFlash, photoMix: state.photoReveal, isIntro: state.shownMode === 'intro' };
+    if (!state.forceRedraw && state.wipeTimer <= 0 && !isSweeping && !isHighRateFinale && accum < 1 / 24) {
+      return { flash: state.pressFlash, photoMix: state.photoReveal, isIntro: state.shownMode === 'intro', closeup: state.closeupFactor };
     }
     accum = 0;
     state.forceRedraw = false;
 
     if (state.shownMode === 'intro') {
       drawIntroPortrait(elapsed);
+    } else if (state.shownMode === 'sprintClear' && state.finaleActive) {
+      drawSprintClearGame(elapsed);
+      // Authentic crisp DMG-01 dot-matrix pixel grid (subtly softer at 100% closeup so it feels super clean!)
+      const gridAlpha = 0.085 - state.closeupFactor * 0.025;
+      ctx.fillStyle = `rgba(27, 56, 34, ${gridAlpha.toFixed(4)})`;
+      for (let y = 0; y < CH; y += 3) {
+        ctx.fillRect(0, y, CW, 1);
+      }
+      for (let x = 0; x < CW; x += 3) {
+        ctx.fillRect(x, 0, 1, CH);
+      }
     } else {
       drawMiniGame(elapsed);
       // Authentic faint LCD dot-matrix pixel grid over the retro mini-game
@@ -780,16 +1225,19 @@ function createInteractiveLcdScreen() {
       ctx.fillRect(0, Math.max(0, bandH - 6), CW, 6);
     }
 
-    // Subtle inner screen recess drop shadow along top & left
-    ctx.fillStyle = 'rgba(20, 44, 25, 0.14)';
-    ctx.fillRect(0, 0, CW, 8);
-    ctx.fillRect(0, 0, 8, CH);
+    // Subtle inner screen recess drop shadow along top & left (fades out cleanly at full-screen closeup)
+    const recessAlpha = 0.14 * (1 - state.closeupFactor);
+    if (recessAlpha > 0.005) {
+      ctx.fillStyle = `rgba(20, 44, 25, ${recessAlpha.toFixed(4)})`;
+      ctx.fillRect(0, 0, CW, 8);
+      ctx.fillRect(0, 0, 8, CH);
+    }
 
     texture.needsUpdate = true;
-    return { flash: state.pressFlash, photoMix: state.photoReveal, isIntro: state.shownMode === 'intro' };
+    return { flash: state.pressFlash, photoMix: state.photoReveal, isIntro: state.shownMode === 'intro', closeup: state.closeupFactor };
   }
 
-  return { texture, setMode, triggerJump, update };
+  return { texture, setMode, setFinaleProgress, setCloseupFactor, triggerJump, update };
 }
 
 /**
@@ -1238,12 +1686,53 @@ export function createGameBoy() {
   const lcdEmissivePhoto = new THREE.Color('#ffffff');
   const screenGlowOlive = new THREE.Color('#b8d66b');
   const screenGlowPhoto = new THREE.Color('#e6f0f5');
+  const screenAimLocal = new THREE.Vector3(0, -(8 / 144) * lcdH, 0);
+  const worldUpAxis = new THREE.Vector3(0, 1, 0);
+  const screenQuatTmp = new THREE.Quaternion();
+  const screenCenterTmp = new THREE.Vector3();
+  const screenAimTmp = new THREE.Vector3();
+  const screenNormalTmp = new THREE.Vector3();
+  const screenUpTmp = new THREE.Vector3();
+  const screenRightTmp = new THREE.Vector3();
+  const camRightTmp = new THREE.Vector3();
+  const camUpTmp = new THREE.Vector3();
+
+  function getScreenFrame() {
+    root.updateMatrixWorld(true);
+    lcdMesh.getWorldQuaternion(screenQuatTmp);
+    screenCenterTmp.set(0, 0, 0).applyMatrix4(lcdMesh.matrixWorld);
+    screenAimTmp.copy(screenAimLocal).applyMatrix4(lcdMesh.matrixWorld);
+    screenNormalTmp.set(0, 0, 1).applyQuaternion(screenQuatTmp).normalize();
+    screenUpTmp.set(0, 1, 0).applyQuaternion(screenQuatTmp).normalize();
+    screenRightTmp.set(1, 0, 0).applyQuaternion(screenQuatTmp).normalize();
+
+    // Compute exact camera roll needed after lookAt(-screenNormal) with worldUp=(0,1,0)
+    // so the LCD pixel grid is dead-level horizontally & vertically!
+    camRightTmp.crossVectors(worldUpAxis, screenNormalTmp).normalize();
+    camUpTmp.crossVectors(screenNormalTmp, camRightTmp).normalize();
+    const roll = Math.atan2(-screenUpTmp.dot(camRightTmp), screenUpTmp.dot(camUpTmp));
+
+    return {
+      center: screenCenterTmp,
+      aimPoint: screenAimTmp,
+      normal: screenNormalTmp,
+      up: screenUpTmp,
+      right: screenRightTmp,
+      width: lcdW,
+      height: lcdH,
+      scale: root.scale.x,
+      roll,
+    };
+  }
 
   return {
     group: root,
     visibleHeight: H - sinkDepth,
     pressButton,
     setScreenMode: lcd.setMode,
+    setFinaleProgress: lcd.setFinaleProgress,
+    setCloseupFactor: lcd.setCloseupFactor,
+    getScreenFrame,
     setPropTransform,
     getPropTransform: () => ({ ...propTarget }),
     getButtonWorldPosition(which = 'A') {
@@ -1276,15 +1765,18 @@ export function createGameBoy() {
       dpadPivot.rotation.x = anim.dpadTiltX;
       dpadPivot.rotation.y = anim.dpadTiltY;
 
-      // Update retro dot-matrix LCD game / intro portrait & smoothly shift backlight to neutral white for normal photo!
-      const { flash, photoMix, isIntro } = lcd.update(dt, elapsed);
+      // Update retro dot-matrix LCD game / intro portrait / Act 18 sprint & Stage Clear
+      const { flash, photoMix, isIntro, closeup } = lcd.update(dt, elapsed);
+      const flatOptics = isIntro ? 1 : closeup;
       lcdMat.emissive.copy(lcdEmissiveOlive).lerp(lcdEmissivePhoto, photoMix);
-      lcdMat.emissiveIntensity = 0.42 + photoMix * 0.22 + (isIntro ? 0 : flash * 0.24);
-      // Eliminate the central bright specular hotspot from PointLight + acrylic glass cover in Act 2 intro mode!
-      lcdMat.roughness = isIntro ? 0.96 : 0.36;
-      glassMesh.visible = !isIntro;
+      lcdMat.emissiveIntensity =
+        0.42 + photoMix * 0.22 + closeup * 0.08 + (isIntro ? 0 : flash * 0.24 * (1 - closeup * 0.65));
+      // Smoothly eliminate specular hotspot & acrylic glare as we zoom into full-screen LCD (or in Act 2 intro)
+      lcdMat.roughness = THREE.MathUtils.lerp(0.36, 0.96, flatOptics);
+      glassMat.opacity = 0.09 * (1 - flatOptics);
+      glassMesh.visible = flatOptics < 0.96;
       screenGlowLight.color.copy(screenGlowOlive).lerp(screenGlowPhoto, photoMix);
-      screenGlowLight.intensity = isIntro ? 0 : 0.44 + flash * 0.42;
+      screenGlowLight.intensity = (0.44 + flash * 0.42) * (1 - flatOptics);
 
       // Subtle living pulse on ruby-red battery LED
       const ledPulse = 1.0 + Math.sin(elapsed * 2.4) * 0.08;

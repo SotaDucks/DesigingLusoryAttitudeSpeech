@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BOARD_ERASE_DURATION, BOARD_WIPE_DURATION } from './board-wipe.js';
 import { MEADOW_CRANE_DURATION } from './meadow-circle-act.js';
-import { DIAGRAM_LABEL_FADE_DURATION, createMeadowWarningSign } from './meadow-warning-sign.js';
+import { DIAGRAM_LABEL_FADE_DURATION, DIAGRAM_STAMP_FADE_DURATION, createMeadowWarningSign } from './meadow-warning-sign.js';
 import {
   copyPropTransform,
   createIdentityPropTransform,
@@ -32,10 +32,12 @@ const END_TIME = FIRST_DROP_DELAY + DROP_INTERVAL * (DEMO_PLACARDS.length - 1) +
 const WARNING_DELAY = 0.15;
 const WARNING_END_TIME = WARNING_DELAY + FALL_DURATION + SETTLE_DURATION;
 const WARNING_DIAGRAM_END_TIME = WARNING_END_TIME + BOARD_WIPE_DURATION;
+const WARNING_SERIOUS_GAME_END_TIME = WARNING_DIAGRAM_END_TIME + DIAGRAM_LABEL_FADE_DURATION;
 const WARNING_END_TIMES = {
   printed: WARNING_END_TIME,
   fourOrders: WARNING_DIAGRAM_END_TIME,
-  fourOrdersWithoutLabels: WARNING_DIAGRAM_END_TIME + DIAGRAM_LABEL_FADE_DURATION,
+  fourOrdersSeriousGame: WARNING_SERIOUS_GAME_END_TIME,
+  fourOrdersMeaningfulGaming: WARNING_SERIOUS_GAME_END_TIME + DIAGRAM_STAMP_FADE_DURATION,
 };
 
 export async function createMeadowPlacards(clonePlacard) {

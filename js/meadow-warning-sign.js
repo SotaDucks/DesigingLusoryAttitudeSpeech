@@ -10,6 +10,8 @@ const DEPTH = 0.072;
 const STAKE_LENGTH = 1.16;
 const DIAGRAM_URL = new URL('../assets/meadow/four-orders-of-design.png', import.meta.url);
 export const DIAGRAM_LABEL_FADE_DURATION = 0.44;
+export const DIAGRAM_STAMP_FADE_DURATION = 0.38;
+const STAMP_CHANGE_TIME = BOARD_WIPE_DURATION + DIAGRAM_LABEL_FADE_DURATION;
 
 // Bounds in the source image. Each blue cell supplies a clean strip above its label.
 const DIAGRAM_LABELS = [
@@ -23,6 +25,15 @@ const DIAGRAM_LABELS = [
   [947, 887, 219, 41, 64],
   [1276, 1160, 216, 41, 64],
 ];
+const DIAGRAM_BLUE_CELLS = [
+  [259, 222, 322, 272],
+  [581, 494, 322, 271],
+  [903, 765, 322, 271],
+  [1225, 1036, 329, 273],
+];
+
+const SERIOUS_GAME_STAMP = { text: 'Serious Game', x: 581, y: 494, width: 610, height: 126, fontSize: 82 };
+const MEANINGFUL_GAMING_STAMP = { text: 'Meaningful Gaming', x: 1048, y: 902, width: 1030, height: 164, fontSize: 106 };
 
 function drawSkull(ctx) {
   ctx.save();
@@ -151,6 +162,48 @@ function strengthenDiagramInk(ctx, left, top, width, height) {
   ctx.putImageData(pixels, left, top);
 }
 
+function createStampedDiagram(source, stamp, { originX, originY, scale }) {
+  const canvas = document.createElement('canvas');
+  canvas.width = source.width;
+  canvas.height = source.height;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(source, 0, 0);
+  ctx.translate(originX, originY);
+  ctx.scale(scale, scale);
+
+  const blueCells = new Path2D();
+  for (const cell of DIAGRAM_BLUE_CELLS) blueCells.rect(...cell);
+  const paper = new Path2D(blueCells);
+  paper.rect(-originX / scale, -originY / scale, source.width / scale, source.height / scale);
+  const frame = new Path2D();
+  frame.roundRect(-stamp.width / 2, -stamp.height / 2, stamp.width, stamp.height, 12);
+
+  // Multiply the ink into the chart so the grid reads through the stamp.
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.strokeStyle = 'rgba(116, 45, 52, 0.21)';
+  ctx.lineWidth = 5;
+  ctx.fillStyle = 'rgba(116, 45, 52, 0.41)';
+  ctx.font = `900 ${stamp.fontSize}px "Arial Black", Arial, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  function print(region, fillRule, opacity) {
+    ctx.save();
+    ctx.clip(region, fillRule);
+    ctx.globalAlpha = opacity;
+    ctx.translate(stamp.x, stamp.y);
+    ctx.rotate(-37 * Math.PI / 180);
+    ctx.stroke(frame);
+    ctx.fillText(stamp.text, 0, 0, stamp.width - 56);
+    ctx.restore();
+  }
+
+  // The same ink has more contrast over the blue cells.
+  print(paper, 'evenodd', 1);
+  print(blueCells, 'nonzero', 0.42);
+  return new THREE.CanvasTexture(canvas);
+}
+
 function createDiagramTextures(blankMap, image) {
   const canvas = document.createElement('canvas');
   const { width, height } = blankMap.image;
@@ -197,15 +250,22 @@ function createDiagramTextures(blankMap, image) {
     }
   }
 
+  const placement = {
+    originX: inset * 2 - sourceX * textureScale,
+    originY: imageTop * 2 - sourceY * textureScale,
+    scale: textureScale,
+  };
   const diagramMap = new THREE.CanvasTexture(canvas);
   diagramMap.name = 'FourOrdersOfDesign';
-  const hiddenLabelsMap = new THREE.CanvasTexture(hiddenCanvas);
-  hiddenLabelsMap.name = 'FourOrdersOfDesignWithoutLabels';
-  for (const texture of [diagramMap, hiddenLabelsMap]) {
+  const seriousGameMap = createStampedDiagram(hiddenCanvas, SERIOUS_GAME_STAMP, placement);
+  seriousGameMap.name = 'SeriousGameDiagram';
+  const meaningfulGamingMap = createStampedDiagram(seriousGameMap.image, MEANINGFUL_GAMING_STAMP, placement);
+  meaningfulGamingMap.name = 'MeaningfulGamingDiagram';
+  for (const texture of [diagramMap, seriousGameMap, meaningfulGamingMap]) {
     texture.colorSpace = blankMap.colorSpace;
     texture.anisotropy = blankMap.anisotropy;
   }
-  return { diagramMap, hiddenLabelsMap };
+  return { diagramMap, seriousGameMap, meaningfulGamingMap };
 }
 
 export async function createMeadowWarningSign() {
@@ -236,7 +296,7 @@ export async function createMeadowWarningSign() {
   try {
     const image = await new THREE.ImageLoader().loadAsync(DIAGRAM_URL.href);
     const blankMap = createFaceTexture({ blank: true });
-    const { diagramMap, hiddenLabelsMap } = createDiagramTextures(blankMap, image);
+    const { diagramMap, seriousGameMap, meaningfulGamingMap } = createDiagramTextures(blankMap, image);
     const wipe = createBoardWipe(panel, face, {
       fromMap: map, blankMap, toMap: diagramMap,
       boardWidth: WIDTH, boardHeight: HEIGHT, surfaceZ: DEPTH * 0.5, name: 'LusoryAttitudeBoardEraser', margin: 0,
@@ -244,24 +304,33 @@ export async function createMeadowWarningSign() {
     // Blend away scene lighting on the print as the eraser clears the board.
     const chartLighting = { value: 0 };
     const labelFade = { value: 0 };
+    const stampFade = { value: 0 };
     for (const material of [face, edge]) {
       material.onBeforeCompile = shader => {
         shader.uniforms.uChartLighting = chartLighting;
         shader.uniforms.uDiagramLabelFade = labelFade;
-        shader.uniforms.uDiagramWithoutLabels = { value: hiddenLabelsMap };
+        shader.uniforms.uDiagramStampFade = stampFade;
+        shader.uniforms.uSeriousGameDiagram = { value: seriousGameMap };
+        shader.uniforms.uMeaningfulGamingDiagram = { value: meaningfulGamingMap };
         shader.fragmentShader = /* glsl */ `
           uniform float uChartLighting;
           #ifdef USE_MAP
             uniform float uDiagramLabelFade;
-            uniform sampler2D uDiagramWithoutLabels;
+            uniform float uDiagramStampFade;
+            uniform sampler2D uSeriousGameDiagram;
+            uniform sampler2D uMeaningfulGamingDiagram;
           #endif
           ${shader.fragmentShader}
         `.replace('#include <opaque_fragment>', /* glsl */ `
           vec3 chartColor = diffuseColor.rgb;
           #ifdef USE_MAP
             if (uDiagramLabelFade > 0.0) {
-              vec3 withoutLabels = texture2D(uDiagramWithoutLabels, vMapUv).rgb;
-              chartColor = mix(chartColor, withoutLabels, uDiagramLabelFade);
+              vec3 stampedChart = mix(
+                texture2D(uSeriousGameDiagram, vMapUv).rgb,
+                texture2D(uMeaningfulGamingDiagram, vMapUv).rgb,
+                uDiagramStampFade
+              );
+              chartColor = mix(chartColor, stampedChart, uDiagramLabelFade);
             }
           #endif
           outgoingLight = mix(outgoingLight, chartColor * 1.25, uChartLighting);
@@ -273,8 +342,9 @@ export async function createMeadowWarningSign() {
       wipe(time);
       const whiten = THREE.MathUtils.smoothstep(time, 0, BOARD_ERASE_DURATION);
       chartLighting.value = whiten;
-      labelFade.value = THREE.MathUtils.smoothstep(
-        time, BOARD_WIPE_DURATION, BOARD_WIPE_DURATION + DIAGRAM_LABEL_FADE_DURATION,
+      labelFade.value = THREE.MathUtils.smoothstep(time, BOARD_WIPE_DURATION, STAMP_CHANGE_TIME);
+      stampFade.value = THREE.MathUtils.smoothstep(
+        time, STAMP_CHANGE_TIME, STAMP_CHANGE_TIME + DIAGRAM_STAMP_FADE_DURATION,
       );
       edge.color.copy(warningEdgeColor).lerp(white, whiten);
       edge.emissive.setScalar(face.emissiveIntensity * whiten);

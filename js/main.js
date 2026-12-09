@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import { createAct19Objection } from './act19-objection.js';
+import { createAct20ScrollDive } from './act20-scrolldive.js';
 import { createAtmosphere } from './atmosphere.js';
 import { createBookAct } from './book-act.js';
 import { createBroccoliAct } from './broccoli-act.js';
 import { createEditableTextLayer, isTypingTarget } from './editable-text.js';
 import { createEnvironment } from './environment.js';
+import { createGameBoyFinaleAct } from './gameboy-finale-act.js';
 import { createGameBoy } from './gameboy.js';
 import { loadGrasshopper } from './grasshopper.js';
 import { LAND_PAL, LAND_U, SHADOW_LAYER, bakeLandTextures, srgbVec3 } from './land-core.js';
@@ -22,6 +25,7 @@ import {
 } from './prop-transforms.js';
 import { createTextPanel } from './text-panel.js';
 import { createTuningPanel } from './tuning-panel.js';
+import { createRewindAct } from './rewind-act.js';
 import { damp, fbm2D, getTerrainHeight, smoothstep } from './utils.js';
 
 // =========================================================
@@ -89,14 +93,47 @@ const ACTS = [
   {
     id: '16', label: '第 16 幕', title: '隐藏图表标签', bookMode: 'fallen',
     grasshopperMode: 'idle', meadowCircle: true, innerMeadowCircle: true, placardMode: 'planted',
-    warningPlacard: 'fourOrdersWithoutLabels', broccoliMode: 'hidden', lcdMode: 'game',
+    warningPlacard: 'fourOrdersSeriousGame', broccoliMode: 'hidden', lcdMode: 'game',
     inheritFromActId: '15', inheritLayoutAndProps: true, draftVersion: 2, defaultSceneOverrides: {},
   },
   {
     id: '17', label: '第 17 幕', title: '隐藏图表标签', bookMode: 'fallen',
     grasshopperMode: 'idle', meadowCircle: true, innerMeadowCircle: true, placardMode: 'planted',
-    warningPlacard: 'fourOrdersWithoutLabels', broccoliMode: 'hidden', lcdMode: 'game',
+    warningPlacard: 'fourOrdersMeaningfulGaming', broccoliMode: 'hidden', lcdMode: 'game',
     inheritFromActId: '16', inheritLayoutAndProps: true, defaultSceneOverrides: {},
+  },
+  {
+    id: '18', label: '第 18 幕', title: '倒叙与冲刺通关', bookMode: 'hidden',
+    grasshopperMode: 'sprint', broccoliMode: 'hidden',
+    lcdMode: 'sprintClear', rewindToCover: true, gameboyFinale: true,
+    inheritFromActId: '1', inheritLayoutAndProps: true, defaultTextLayout: [], draftVersion: 3,
+    defaultSceneOverrides: {
+      cameraOffsetX: 2.0743, cameraOffsetY: 0.1945, cameraOffsetZ: -6.2289,
+      cameraYawOffset: -0.31215, cameraPitchOffset: -0.0978, cameraFov: 33,
+      cameraNoise: 0, parallaxStrength: 0, dofEnabled: false,
+      vignette: 0.04, scrimOpacity: 0,
+    },
+  },
+  {
+    id: '19', label: '第 19 幕', title: '我反对！', bookMode: 'hidden',
+    grasshopperMode: 'idle', broccoliMode: 'hidden',
+    lcdMode: 'game', objectionShowcase: true,
+    inheritFromActId: '18', defaultTextLayout: [], draftVersion: 1,
+    defaultSceneOverrides: {},
+  },
+  {
+    id: '20', label: '第 20 幕', title: 'Scroll Dive 演示', bookMode: 'hidden',
+    grasshopperMode: 'idle', broccoliMode: 'hidden',
+    lcdMode: 'game', scrollDiveDemo: true,
+    inheritFromActId: '19', defaultTextLayout: [], draftVersion: 1,
+    defaultSceneOverrides: {},
+  },
+  {
+    id: '21', label: '第 21 幕', title: 'IMG_1356 演示', bookMode: 'hidden',
+    grasshopperMode: 'idle', broccoliMode: 'hidden',
+    lcdMode: 'game', videoShowcase21: true,
+    inheritFromActId: '20', inheritLayoutAndProps: true, inheritTextUntilEdited: true, draftVersion: 2,
+    defaultSceneOverrides: {},
   },
 ];
 
@@ -104,11 +141,21 @@ const presentation = await openPresentationStore(ACTS);
 const stageEl = document.getElementById('presentation-stage');
 const coverOverlay = document.getElementById('cover-overlay');
 const scrimEl = document.querySelector('.editorial-scrim');
+const act18EndingOverlayEl = document.getElementById('act18-ending-overlay');
+const act19ObjectionOverlayEl = document.getElementById('act19-objection-overlay');
+const act20ScrollDiveOverlayEl = document.getElementById('act20-scrolldive-overlay');
+const act21VideoOverlayEl = document.getElementById('act21-video-overlay');
 
 let currentActIndex = 0;
 let currentActId = ACTS[0].id;
 let gameboyRef = null;
+let gameboyFinaleAct = null;
+let act19Objection = null;
+let act20ScrollDive = null;
+let act21VideoShowcase = null;
+let rewindAct = null;
 let grasshopperRef = null;
+let lastElapsedTime = 0;
 let bookAct = null;
 let broccoliAct = null;
 let meadowCircleAct = null;
@@ -127,6 +174,7 @@ let startCameraTransition = null;
 let pendingBookOpenReveal = null;
 let pendingBroccoliLandReveal = null;
 let pendingPlacardTouchdownReveal = null;
+let pendingRewindReveal = null;
 
 // =========================================================
 // Canonical 3D Prop Group Registry
@@ -202,7 +250,7 @@ const PROP_GROUPS = [
   },
   ...MEADOW_PLACARDS.map(({ id, label, warning }) => ({
     id,
-    getLabel: actDef => (warning && ['fourOrders', 'fourOrdersWithoutLabels'].includes(actDef.warningPlacard)
+    getLabel: actDef => (warning && actDef.warningPlacard && actDef.warningPlacard !== 'printed'
       ? 'Four Orders of Design 展板' : label),
     isActiveInAct: actDef => Boolean(actDef.placardMode && (!warning || actDef.warningPlacard) && meadowPlacards?.getObject(id)),
     getObject: () => meadowPlacards?.getObject(id) ?? null,
@@ -233,11 +281,44 @@ function applyAllPropOverrides(propsMap, { instant = false } = {}) {
 function applyActControllers(actDef, { instant = false, props = currentActProps } = {}) {
   if (instant) {
     impactShake = 0;
+    rewindAct?.cancel();
+  } else if (rewindAct?.isActive()) {
+    // Act 18's 0.8s rewind actively sequences the 3D controllers through historical key actions
+    return;
   }
   gameboyRef?.setPropTransform(props.gameboy, { instant });
   grasshopperRef?.setPropTransform(props.playerGrasshopper, { instant });
   grasshopperRef?.setMode(actDef.grasshopperMode, { instant });
   gameboyRef?.setScreenMode(actDef.lcdMode, { instant });
+  if (instant && gameboyFinaleAct) {
+    if (actDef.gameboyFinale) {
+      gameboyFinaleAct.enter({ instant: true });
+    } else {
+      gameboyFinaleAct.leave({ instant: true });
+    }
+    gameboyRef?.update(0, lastElapsedTime);
+    snapCameraToTarget?.();
+  }
+  if (instant) {
+    act19Objection?.setActive(Boolean(actDef.objectionShowcase), { instant: true });
+    act20ScrollDive?.setActive(Boolean(actDef.scrollDiveDemo), { instant: true });
+    act21VideoShowcase?.setActive(Boolean(actDef.videoShowcase21), { instant: true });
+  } else if (actDef.videoShowcase21) {
+    // Fade Act 21 cleanly over Act 20 / whichever overlay sits underneath (cleaned up once opaque)
+    act21VideoShowcase?.setActive(true, { instant: false });
+  } else if (actDef.scrollDiveDemo) {
+    // If stepping backward from Act 21 -> Act 20, seat Act 20 underneath while Act 21 fades out
+    const leavingAct21ToAct20 = Boolean(act21VideoShowcase?.isActive());
+    act20ScrollDive?.setActive(true, { instant: leavingAct21ToAct20 });
+    act21VideoShowcase?.setActive(false, { instant: false });
+  } else {
+    const leavingVideoToObjection = Boolean(
+      (act20ScrollDive?.isActive() || act21VideoShowcase?.isActive()) && actDef.objectionShowcase
+    );
+    act19Objection?.setActive(Boolean(actDef.objectionShowcase), { instant: leavingVideoToObjection });
+    act20ScrollDive?.setActive(false, { instant: false });
+    act21VideoShowcase?.setActive(false, { instant: false });
+  }
   bookAct?.setMode(actDef.bookMode, {
     instant,
     signMode: actDef.signMode,
@@ -511,7 +592,10 @@ presentation.initializeAct('1', {
 for (let i = 1; i < ACTS.length; i++) {
   const actDef = ACTS[i];
   const defaults = getActDefaults(actDef, act1ResolvedScene);
-  presentation.initializeAct(actDef.id, defaults);
+  presentation.initializeAct(
+    actDef.id,
+    actDef.inheritTextUntilEdited ? { ...defaults, textLayout: undefined } : defaults
+  );
 }
 
 document.body.dataset.act = currentActId;
@@ -533,6 +617,7 @@ function setActIndex(nextIndex, { instant = false } = {}) {
   }
 
   // Switch Scene Studio to the target act's completely isolated scene parameters & 3D prop overrides
+  const prevFov = tuningPanel.get().cameraFov;
   const act1SceneNow = presentation.getAct('1').scene ?? act1ResolvedScene;
   const nextData = getActSavedOrDefault(actDef, act1SceneNow);
   currentActProps = nextData.props;
@@ -542,11 +627,12 @@ function setActIndex(nextIndex, { instant = false } = {}) {
   });
   textPanel.setActiveAct(actDef.id, actDef.label);
 
-  // Snap camera immediately on quick-jump; otherwise let the animation loop damp smoothly
+  // Snap camera immediately on quick-jump; otherwise let the animation loop / rewind / finale transition smoothly
   if (instant) {
+    rewindAct?.cancel();
     snapCameraToTarget?.();
   } else {
-    startCameraTransition?.(prevActDef, actDef);
+    startCameraTransition?.(prevActDef, actDef, { prevFov, nextData });
   }
 
   // Trigger act-specific 3D choreography, prop overrides & Game Boy LCD screen mode
@@ -557,12 +643,18 @@ function setActIndex(nextIndex, { instant = false } = {}) {
   pendingBookOpenReveal = null;
   pendingBroccoliLandReveal = null;
   pendingPlacardTouchdownReveal = null;
+  pendingRewindReveal = null;
 
   const revealTargetText = editableText.setActLayout(actDef.id, nextData.textLayout, {
     instant,
     fallbackToDefaults: actDef.id === '1',
   });
   if (!revealTargetText) return;
+
+  if (actDef.rewindToCover && rewindAct && !rewindAct.hasFinished()) {
+    pendingRewindReveal = revealTargetText;
+    return;
+  }
 
   const waitForBookOpen = actDef.bookMode === 'open' || actDef.bookMode === 'doorOpen';
   const waitForBroccoliLand = actDef.broccoliMode === 'active';
@@ -596,6 +688,9 @@ window.lusoryPresentation = {
   getPropMode: () => propGizmoMode,
   getActProps: () => structuredClone(currentActProps),
   getPropGroups: () => getActivePropGroups().map(g => ({ id: g.id, label: g.getLabel(ACTS[currentActIndex]) })),
+  isAct6VideoPlaying: () => Boolean(bookAct?.isAct6VideoPlaying()),
+  playAct6Video: () => bookAct?.playAct6Video(),
+  resetAct6Video: () => bookAct?.resetAct6Video(),
 };
 
 // Capture-phase Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y for 3D Prop Editing (runs before editable-text.js)
@@ -676,6 +771,7 @@ window.addEventListener('keydown', event => {
   }
 
   // Slide navigation: ArrowRight, PageDown, or Space -> next act; ArrowLeft or PageUp -> previous act
+  // In Act 6 (doorOpen), the first Next press starts the embedded right-page video; a second Next advances to Act 7.
   if (event.code === 'ArrowRight' || event.code === 'PageDown' || event.code === 'Space') {
     if (
       event.code === 'Space' &&
@@ -685,11 +781,19 @@ window.addEventListener('keydown', event => {
       return;
     }
     event.preventDefault();
+    if (ACTS[currentActIndex]?.bookMode === 'doorOpen' && bookAct && !bookAct.isAct6VideoPlaying()) {
+      bookAct.playAct6Video();
+      return;
+    }
     setActIndex(currentActIndex + 1);
     return;
   }
   if (event.code === 'ArrowLeft' || event.code === 'PageUp') {
     event.preventDefault();
+    if (ACTS[currentActIndex]?.bookMode === 'doorOpen' && bookAct?.isAct6VideoPlaying()) {
+      bookAct.resetAct6Video();
+      return;
+    }
     setActIndex(currentActIndex - 1);
     return;
   }
@@ -801,6 +905,25 @@ async function init() {
   gameboyRef = gameboy;
   gameboy.setPropTransform(currentActProps.gameboy, { instant: true });
   gameboy.setScreenMode(ACTS[currentActIndex].lcdMode, { instant: true });
+  gameboyFinaleAct = createGameBoyFinaleAct(gameboy, act18EndingOverlayEl);
+  if (ACTS[currentActIndex].gameboyFinale) {
+    gameboyFinaleAct.enter({ instant: true });
+    gameboy.update(0, 0);
+  }
+  act19Objection = createAct19Objection(act19ObjectionOverlayEl);
+  if (ACTS[currentActIndex].objectionShowcase) {
+    act19Objection.setActive(true, { instant: true });
+  }
+  act20ScrollDive = createAct20ScrollDive(act20ScrollDiveOverlayEl, {
+    posterUrl: './assets/act20/01-before-dive.jpg',
+  });
+  if (ACTS[currentActIndex].scrollDiveDemo) {
+    act20ScrollDive.setActive(true, { instant: true });
+  }
+  act21VideoShowcase = createAct20ScrollDive(act21VideoOverlayEl);
+  if (ACTS[currentActIndex].videoShowcase21) {
+    act21VideoShowcase.setActive(true, { instant: true });
+  }
   enableHeroShadowLayer(gameboy.group);
   scene.add(gameboy.group);
 
@@ -951,8 +1074,46 @@ async function init() {
   camera.position.copy(currentCamPos);
   camera.lookAt(currentLookAt);
 
+  function computeCameraPoseFromScene(sceneParams) {
+    const pos = new THREE.Vector3(
+      coverCameraPosition.x + (sceneParams?.cameraOffsetX || 0),
+      coverCameraPosition.y + (sceneParams?.cameraOffsetY || 0),
+      coverCameraPosition.z + (sceneParams?.cameraOffsetZ || 0)
+    );
+    const tgt = computeLookTargetFromOffsets(
+      pos,
+      sceneParams?.cameraYawOffset || 0,
+      sceneParams?.cameraPitchOffset || 0,
+      new THREE.Vector3()
+    );
+    return {
+      pos,
+      dir: tgt.sub(pos).normalize(),
+      fov: sceneParams?.cameraFov ?? 31.5,
+    };
+  }
+
+  rewindAct = createRewindAct({
+    getActSnapshot: actId => {
+      const def = ACTS.find(a => a.id === String(actId)) ?? ACTS[0];
+      const act1Now = presentation.getAct('1').scene ?? act1ResolvedScene;
+      return getActSavedOrDefault(def, act1Now);
+    },
+    computeCameraPoseFromScene,
+    controllers: () => ({
+      gameboy: gameboyRef,
+      grasshopper: grasshopperRef,
+      bookAct,
+      broccoliAct,
+      meadowCircleAct,
+      meadowPlacards,
+    }),
+  });
+
   snapCameraToTarget = () => {
     cameraCrane = null;
+    rewindAct?.cancel();
+    applyCameraFov();
     currentCamPos.set(
       coverCameraPosition.x + cameraOffset.x,
       coverCameraPosition.y + cameraOffset.y,
@@ -961,10 +1122,117 @@ async function init() {
     computeLookTargetFromOffsets(currentCamPos, cameraYawOffset, cameraPitchOffset, currentLookAt);
     camera.position.copy(currentCamPos);
     camera.lookAt(currentLookAt);
+    const snapRoll = ACTS[currentActIndex]?.gameboyFinale && gameboyRef ? gameboyRef.getScreenFrame().roll : 0;
+    if (snapRoll !== 0) {
+      camera.rotateZ(snapRoll);
+    }
     camera.updateMatrixWorld();
   };
 
-  startCameraTransition = (fromAct, toAct) => {
+  startCameraTransition = (fromAct, toAct, { prevFov = camera.fov, nextData = null } = {}) => {
+    const fromDir = currentLookAt.clone().sub(currentCamPos).normalize();
+    const fromRoll = gameboyFinaleAct?.getRoll() ?? 0;
+
+    // Seamless white-to-white transition between Act 18 (white GIF finale) and Act 19 ("我反对！" showcase)
+    if (fromAct.gameboyFinale && toAct.objectionShowcase) {
+      cameraCrane = null;
+      if (rewindAct?.isActive()) {
+        rewindAct.cancel();
+        applyCameraFov();
+      }
+      // Keep Act 18's white backdrop seated cleanly underneath while Act 19 fades in over white
+      gameboyFinaleAct?.enter({ instant: true });
+      return;
+    }
+    if (fromAct.objectionShowcase && toAct.gameboyFinale) {
+      cameraCrane = null;
+      rewindAct?.cancel();
+      // Seat Act 18's resting white + pixel GIF state underneath so Act 19 fades smoothly back to Act 18
+      gameboyFinaleAct?.enter({ instant: true });
+      snapCameraToTarget?.();
+      return;
+    }
+    if (fromAct.objectionShowcase && (toAct.scrollDiveDemo || toAct.videoShowcase21)) {
+      cameraCrane = null;
+      return;
+    }
+    if ((fromAct.scrollDiveDemo || fromAct.videoShowcase21) && toAct.objectionShowcase) {
+      cameraCrane = null;
+      return;
+    }
+    if (
+      (fromAct.scrollDiveDemo && toAct.videoShowcase21) ||
+      (fromAct.videoShowcase21 && toAct.scrollDiveDemo)
+    ) {
+      cameraCrane = null;
+      return;
+    }
+    if (fromAct.objectionShowcase && !toAct.objectionShowcase) {
+      gameboyFinaleAct?.leave({ instant: true });
+    }
+    if ((fromAct.scrollDiveDemo || fromAct.videoShowcase21) && !toAct.scrollDiveDemo && !toAct.videoShowcase21) {
+      gameboyFinaleAct?.leave({ instant: true });
+    }
+
+    // Entering merged Act 18 forward:
+    //   1.60s 3D action rewind back to Act 1 cover shot -> 0.30s hold -> auto 1.00s Game Boy sprint-clear zoom!
+    if (toAct.rewindToCover) {
+      cameraCrane = null;
+      gameboyFinaleAct?.leave({ instant: true });
+      const act1Now = presentation.getAct('1').scene ?? act1ResolvedScene;
+      const coverSnap = getActSavedOrDefault(ACTS[0], act1Now);
+      const coverPose = computeCameraPoseFromScene(coverSnap.scene);
+      scrimEl.style.opacity = '0';
+      rewindAct?.start({
+        fromPos: currentCamPos,
+        fromDir,
+        fromFov: prevFov,
+        targetPos: coverPose.pos,
+        targetDir: coverPose.dir,
+        targetFov: coverPose.fov,
+        targetData: coverSnap,
+        sceneElapsed: lastElapsedTime,
+        onComplete: toAct.gameboyFinale
+          ? ({ pos, dir, fov }) => {
+              // Ensure user overrides for Act 18 (if any) are applied cleanly as we launch into the 1.0s zoom
+              gameboyRef?.setPropTransform(currentActProps.gameboy, { instant: true });
+              grasshopperRef?.setPropTransform(currentActProps.playerGrasshopper, { instant: true });
+              grasshopperRef?.setMode('sprint', { instant: false });
+              gameboyRef?.setScreenMode('sprintClear', { instant: false });
+              gameboyFinaleAct?.enter({
+                instant: false,
+                camPos: pos,
+                camDir: dir,
+                camRoll: 0,
+                camFov: fov,
+              });
+            }
+          : null,
+      });
+      return;
+    }
+
+    // Any other transition cancels an in-progress rewind/hold cleanly
+    const wasRewinding = Boolean(rewindAct?.isActive());
+    if (wasRewinding) {
+      rewindAct.cancel();
+      applyCameraFov();
+    }
+
+    if (toAct.gameboyFinale && !fromAct.gameboyFinale) {
+      cameraCrane = null;
+      gameboyFinaleAct?.enter({ instant: false, camPos: currentCamPos, camDir: fromDir, camRoll: fromRoll, camFov: prevFov });
+      return;
+    }
+    if (fromAct.gameboyFinale && !toAct.gameboyFinale) {
+      cameraCrane = null;
+      if (wasRewinding) {
+        gameboyFinaleAct?.leave({ instant: true });
+      } else {
+        gameboyFinaleAct?.leave({ instant: false, camPos: currentCamPos, camDir: fromDir, camRoll: fromRoll });
+        return;
+      }
+    }
     if (fromAct.meadowCircle && toAct.meadowCircle) return;
     if (!fromAct.meadowCircle && !toAct.meadowCircle) {
       cameraCrane = null;
@@ -974,7 +1242,7 @@ async function init() {
       intoMeadow: Boolean(toAct.meadowCircle),
       time: 0,
       fromPosition: currentCamPos.clone(),
-      fromDirection: currentLookAt.clone().sub(currentCamPos).normalize(),
+      fromDirection: fromDir,
     };
   };
 
@@ -1061,8 +1329,12 @@ async function init() {
     }
     const interactables = grasshopper ? [gameboy.group, grasshopper.group] : [gameboy.group];
     const hits = raycaster.intersectObjects(interactables, true);
-    if (hits.length > 0 && grasshopper) {
-      grasshopper.triggerTap();
+    if (hits.length > 0) {
+      if (ACTS[currentActIndex]?.gameboyFinale) {
+        gameboy.pressButton('A', 120);
+      } else if (grasshopper) {
+        grasshopper.triggerTap();
+      }
     }
   });
 
@@ -1128,6 +1400,7 @@ async function init() {
     renderer.setSize(w, h, false);
     atmosphere.onResize();
     post.resize();
+    act19Objection?.resize();
   }
   window.addEventListener('resize', handleResize);
   if (stageEl && typeof ResizeObserver !== 'undefined') {
@@ -1189,10 +1462,14 @@ async function init() {
 
     const dt = Math.min(clock.getDelta(), 0.05);
     const elapsed = clock.elapsedTime;
+    lastElapsedTime = elapsed;
 
     // Live WASD (+ QE) translation & ZX/CV rotation in Roam Mode
     const isRoamingNow = tuningPanel.isRoaming();
-    if (isRoamingNow) cameraCrane = null;
+    if (isRoamingNow) {
+      cameraCrane = null;
+      gameboyFinaleAct?.cancelFlight();
+    }
     if (isRoamingNow && roamKeys.size > 0) {
       const moveFwd = (roamKeys.has('KeyW') ? 1 : 0) - (roamKeys.has('KeyS') ? 1 : 0);
       const moveRight = (roamKeys.has('KeyD') ? 1 : 0) - (roamKeys.has('KeyA') ? 1 : 0);
@@ -1266,7 +1543,37 @@ async function init() {
     desiredTarget.x += pointer.smoothX * 0.07 + noiseTargetX;
     desiredTarget.y += pointer.smoothY * 0.045 + noiseTargetY;
 
-    if (cameraCrane) {
+    const rewindState = rewindAct
+      ? rewindAct.update(dt, elapsed, baseLookDist, currentCamPos, currentLookAt, {
+          isRoaming: isRoamingNow,
+        })
+      : { active: false, fov: null, scrimScale: 1, controllerDtScale: 1 };
+
+    const finaleCam = gameboyFinaleAct
+      ? gameboyFinaleAct.updateCamera(dt, desiredPos, desiredTarget, baseLookDist, currentCamPos, currentLookAt, {
+          isRoaming: isRoamingNow,
+          targetFov: baseCameraFov,
+        })
+      : { controlsCamera: false, roll: 0, fov: null };
+
+    const activeFov = rewindState.active ? rewindState.fov : finaleCam.fov;
+    if (activeFov !== null && activeFov !== undefined) {
+      if (Math.abs(camera.fov - activeFov) > 1e-4) {
+        camera.fov = activeFov;
+        camera.updateProjectionMatrix();
+      }
+    } else if (Math.abs(camera.fov - baseCameraFov) > 1e-4) {
+      applyCameraFov();
+    }
+    if (rewindState.active) {
+      scrimEl.style.opacity = String((tuningPanel.get().scrimOpacity ?? 0) * rewindState.scrimScale);
+    }
+
+    if (rewindState.active) {
+      // Handled by Act 18's 1.60s visual 3D action rewind + 0.30s cover hold
+    } else if (finaleCam.controlsCamera) {
+      // Handled seamlessly by Act 18's 1.00s Game Boy sprint-clear zoom / return choreography
+    } else if (cameraCrane) {
       cameraCrane.time += dt;
       const u = Math.min(1, cameraCrane.time / MEADOW_CRANE_DURATION);
       const phase = cameraCrane.intoMeadow ? u : 1 - u;
@@ -1306,15 +1613,17 @@ async function init() {
       currentCamPos.z
     );
     camera.lookAt(currentLookAt);
-    if (noiseRoll !== 0 || shakeRoll !== 0) {
-      camera.rotateZ(noiseRoll + shakeRoll);
+    const totalRoll = (finaleCam.roll || 0) + noiseRoll + shakeRoll;
+    if (totalRoll !== 0) {
+      camera.rotateZ(totalRoll);
     }
     camera.updateMatrixWorld();
 
-    // Update interactive diorama & open-world systems
+    // Update interactive diorama & open-world systems (accelerated during Act 18's 0.8s rewind!)
+    const ctrlDt = dt * (rewindState.controllerDtScale || 1);
     gameboy.update(dt, elapsed);
-    meadowCircleAct.update(dt);
-    meadowPlacards?.update(dt);
+    meadowCircleAct.update(ctrlDt);
+    meadowPlacards?.update(ctrlDt);
     if (pendingPlacardTouchdownReveal && meadowPlacards?.hasTouchedDown()) {
       const reveal = pendingPlacardTouchdownReveal;
       pendingPlacardTouchdownReveal = null;
@@ -1325,7 +1634,7 @@ async function init() {
     }
     if (bookAct) {
       const editingCarrier = selectedPropId === 'carrierL' || selectedPropId === 'carrierR';
-      bookAct.update(dt, elapsed, editingCarrier);
+      bookAct.update(ctrlDt, elapsed, editingCarrier);
       environment.pushUniformA.copy(bookAct.grassPushL);
       environment.pushUniformB.copy(bookAct.grassPushR);
       if (pendingBookOpenReveal && bookAct.isOpen()) {
@@ -1335,14 +1644,32 @@ async function init() {
       }
     }
     if (broccoliAct) {
-      broccoliAct.update(dt, elapsed);
+      broccoliAct.update(ctrlDt, elapsed);
       if (pendingBroccoliLandReveal && broccoliAct.hasLanded()) {
         const reveal = pendingBroccoliLandReveal;
         pendingBroccoliLandReveal = null;
         reveal();
       }
     }
+    if (pendingRewindReveal && rewindAct?.hasFinished() && !gameboyFinaleAct?.isTransitioning()) {
+      scrimEl.style.opacity = String(tuningPanel.get().scrimOpacity ?? 0);
+      const reveal = pendingRewindReveal;
+      pendingRewindReveal = null;
+      reveal();
+    }
     updateCursorGrassPush(dt);
+    act19Objection?.update(dt, { isRoaming: isRoamingNow });
+    act20ScrollDive?.update(dt, { isRoaming: isRoamingNow });
+    act21VideoShowcase?.update(dt, { isRoaming: isRoamingNow });
+    if (act20ScrollDive?.isOpaque()) {
+      if (act19Objection?.isActive()) act19Objection.setActive(false, { instant: true });
+      if (gameboyFinaleAct?.isActive()) gameboyFinaleAct.leave({ instant: true });
+    }
+    if (act21VideoShowcase?.isOpaque()) {
+      if (act20ScrollDive?.isActive()) act20ScrollDive.setActive(false, { instant: true });
+      if (act19Objection?.isActive()) act19Objection.setActive(false, { instant: true });
+      if (gameboyFinaleAct?.isActive()) gameboyFinaleAct.leave({ instant: true });
+    }
     editableText.updateAmbient(dt, !textPanel.isOpen());
     atmosphere.update(elapsed, camera);
     environment.update(elapsed, camera);

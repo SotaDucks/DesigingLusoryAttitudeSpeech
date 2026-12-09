@@ -540,19 +540,23 @@ export async function loadGrasshopper(gameboy, sunDirection, existingAssets = nu
     antennaExcite: 0,
   };
   let idle = false;
+  let sprint = false;
   let idleBlend = 0;
   let lastElapsed = 0;
 
   function setMode(mode, { instant = false } = {}) {
     const nextIdle = mode === 'idle';
-    if (idle === nextIdle && !instant) return;
+    const nextSprint = mode === 'sprint';
+    if (idle === nextIdle && sprint === nextSprint && !instant) return;
     idle = nextIdle;
+    sprint = nextSprint;
     animState.tapActive = false;
     animState.tapFired = false;
-    animState.antennaExcite = 0;
-    animState.nextTapIn = 2.2;
+    animState.antennaExcite = sprint ? 0.65 : 0;
+    animState.tapDuration = sprint ? 0.30 : 0.62;
+    animState.nextTapIn = sprint ? 0.28 : 2.2;
     animState.nextHeadGlanceIn = 1.6;
-    animState.headTargetPitch = idle ? 0.22 : basePose.headPitch;
+    animState.headTargetPitch = idle ? 0.22 : sprint ? basePose.headPitch + 0.06 : basePose.headPitch;
     animState.headTargetYaw = basePose.headYaw;
     animState.headTargetRoll = basePose.headRoll;
     if (instant) {
@@ -566,8 +570,8 @@ export async function loadGrasshopper(gameboy, sunDirection, existingAssets = nu
   }
 
   function scheduleNextTap() {
-    // Strictly 2.5 to 4.0 seconds random interval per design spec
-    animState.nextTapIn = 2.5 + Math.random() * 1.5;
+    // Brisk excited tapping during Act 18's rapid sprint; relaxed 2.5~4.0s interval otherwise
+    animState.nextTapIn = sprint ? 0.14 + Math.random() * 0.18 : 2.5 + Math.random() * 1.5;
   }
 
   function triggerTap(preferredBtn = null) {
@@ -655,7 +659,7 @@ export async function loadGrasshopper(gameboy, sunDirection, existingAssets = nu
         if (!animState.tapFired && p >= 0.42) {
           animState.tapFired = true;
           animState.antennaExcite = 1.0;
-          gameboy.pressButton(animState.tapButton, 165);
+          gameboy.pressButton(animState.tapButton, sprint ? 95 : 165);
         }
       } else if (u < 1.0) {
         // Phase 3: Springy settle & happy head look back up at screen!

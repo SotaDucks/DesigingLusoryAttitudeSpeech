@@ -9,6 +9,7 @@ import {
   markPropGroup,
   normalizePropTransform,
   propTransformToQuat,
+  visibilityCheckedRaycast,
 } from './prop-transforms.js';
 import { createBogostMask, createBogostSign, createProtestSign } from './protest-sign.js';
 import { damp, getTerrainHeight, lerp, smoothstep } from './utils.js';
@@ -1277,6 +1278,181 @@ async function createHardcoverBook() {
   rightPageMesh.name = 'BookRightPageBlock';
   root.add(rightPageMesh);
 
+  // 5b. Act 6 Right-Page Embedded Video Frame (lower half of right spread page, paused at frame 0 until triggered)
+  const act6VideoEl = document.createElement('video');
+  act6VideoEl.src = new URL('../assets/book/act6-curling-volume.mp4', import.meta.url).href;
+  act6VideoEl.muted = true;
+  act6VideoEl.loop = true;
+  act6VideoEl.playsInline = true;
+  act6VideoEl.preload = 'auto';
+  act6VideoEl.crossOrigin = 'anonymous';
+
+  const act6VideoTex = new THREE.VideoTexture(act6VideoEl);
+  act6VideoTex.colorSpace = THREE.SRGBColorSpace;
+  act6VideoTex.minFilter = THREE.LinearFilter;
+  act6VideoTex.magFilter = THREE.LinearFilter;
+  act6VideoTex.generateMipmaps = false;
+
+  const act6VideoAspect = 500 / 286;
+  const act6VideoW = pageW * 0.90;
+  const act6VideoH = act6VideoW / act6VideoAspect;
+  const rightPageFrontZ = -(BOOK_D * 0.5 - BOARD_T) + rightPageD;
+
+  const act6VideoMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uVideo: { value: act6VideoTex },
+      uAspect: { value: act6VideoAspect },
+      uReveal: { value: 1.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uVideo;
+      uniform float uAspect;
+      uniform float uReveal;
+      varying vec2 vUv;
+
+      float roundedBoxSdf(vec2 p, vec2 halfSize, float radius) {
+        vec2 q = abs(p) - halfSize + radius;
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+      }
+
+      void main() {
+        vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);
+        vec2 halfSize = vec2(uAspect * 0.5, 0.5);
+        float sdf = roundedBoxSdf(p, halfSize, 0.024);
+        if (sdf > 0.0) discard;
+
+        vec3 videoLin = sRGBTransferEOTF(texture2D(uVideo, vUv)).rgb * 0.72;
+        float border = smoothstep(-0.011, -0.002, sdf);
+        vec3 framed = mix(videoLin, vec3(0.035, 0.032, 0.028), border * 0.42);
+        vec3 paperCol = vec3(0.66, 0.60, 0.48);
+        vec3 finalCol = mix(paperCol, framed, clamp(uReveal, 0.0, 1.0));
+        gl_FragColor = vec4(finalCol, 1.0);
+      }
+    `,
+    transparent: false,
+    depthWrite: true,
+    toneMapped: false,
+  });
+
+  const act6VideoMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(act6VideoW, act6VideoH),
+    act6VideoMat
+  );
+  act6VideoMesh.position.set(
+    -BOOK_W * 0.5 + pageW * 0.5,
+    OVERHANG + pageH * 0.352,
+    rightPageFrontZ + 0.003
+  );
+  act6VideoMesh.visible = false;
+  act6VideoMesh.castShadow = false;
+  act6VideoMesh.receiveShadow = false;
+  act6VideoMesh.raycast = visibilityCheckedRaycast;
+  act6VideoMesh.name = 'BookAct6VideoFrame';
+  root.add(act6VideoMesh);
+
+  let act6VideoPlaying = false;
+  let act6FramePainted = false;
+  let act6PlayGeneration = 0;
+  let act6NeedsReset = false;
+
+  const paintAct6FrameIfReady = () => {
+    if (act6VideoEl.readyState >= 2) {
+      act6VideoTex.needsUpdate = true;
+      act6FramePainted = true;
+    }
+  };
+
+  act6VideoEl.addEventListener('loadeddata', () => {
+    if (act6NeedsReset) {
+      act6NeedsReset = false;
+      try {
+        act6VideoEl.currentTime = 0;
+      } catch {}
+    }
+    if (!act6VideoPlaying) {
+      act6VideoEl.pause();
+    }
+    paintAct6FrameIfReady();
+  });
+  act6VideoEl.addEventListener('canplay', () => {
+    if (!act6FramePainted) paintAct6FrameIfReady();
+  });
+  act6VideoEl.addEventListener('seeked', () => {
+    paintAct6FrameIfReady();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!act6VideoPlaying) return;
+    if (document.hidden) {
+      act6VideoEl.pause();
+    } else {
+      const p = act6VideoEl.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
+  });
+  act6VideoEl.load();
+
+  const playAct6Video = () => {
+    if (act6VideoPlaying) return;
+    act6VideoPlaying = true;
+    const token = ++act6PlayGeneration;
+    act6VideoEl.muted = true;
+    act6VideoEl.loop = true;
+    const startPlay = () => {
+      if (token !== act6PlayGeneration || !act6VideoPlaying) return;
+      const p = act6VideoEl.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    };
+    if (act6VideoEl.readyState >= 1) {
+      startPlay();
+    } else {
+      if (act6VideoEl.networkState === HTMLMediaElement.NETWORK_EMPTY) {
+        act6VideoEl.load();
+      }
+      startPlay();
+    }
+  };
+
+  const resetAct6Video = () => {
+    act6VideoPlaying = false;
+    act6PlayGeneration++;
+    act6VideoEl.pause();
+    act6FramePainted = false;
+    try {
+      if (act6VideoEl.readyState >= 1) {
+        act6NeedsReset = false;
+        if (Math.abs(act6VideoEl.currentTime) > 0.001) {
+          act6VideoEl.currentTime = 0;
+        } else {
+          paintAct6FrameIfReady();
+        }
+      } else {
+        act6NeedsReset = true;
+      }
+    } catch {
+      act6NeedsReset = true;
+    }
+  };
+
+  const updateAct6Video = (visible, reveal = 1) => {
+    const clampedReveal = Math.max(0, Math.min(1, reveal));
+    const show = Boolean(visible) && clampedReveal > 0.002 && rightPageMesh.visible;
+    act6VideoMesh.visible = show;
+    act6VideoMat.uniforms.uReveal.value = clampedReveal;
+    if (show && act6VideoEl.readyState >= 2) {
+      if (!act6FramePainted || (act6VideoPlaying && !act6VideoEl.paused)) {
+        act6VideoTex.needsUpdate = true;
+        act6FramePainted = true;
+      }
+    }
+  };
+
   // Ultra-pale warm-ivory paper gutter bridge strip over the center seam when the book is open
   // (masks any green cloth hinge edge and renders a soft, delicate paper fold!)
   const gutterCanvas = document.createElement('canvas');
@@ -1540,6 +1716,10 @@ async function createHardcoverBook() {
     gutterBridge,
     updateLeftPageAnimation,
     setDoorVisualState,
+    playAct6Video,
+    resetAct6Video,
+    isAct6VideoPlaying: () => act6VideoPlaying,
+    updateAct6Video,
   };
 }
 
@@ -1937,6 +2117,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     fallAmount: 0,
     fallBounce: 0,
     fallStartAmount: 0,
+    showAct6VideoOnDoorClose: false,
     rightSignActive: false,
     rightSignProgress: 0,
     // Fatigue buckle surges (independent alternating knee-buckles for comic weight!)
@@ -2050,6 +2231,8 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
    * resting state of a target mode without running intermediate transition chains.
    */
   function snapToMode(mode) {
+    bookParts.resetAct6Video();
+    state.showAct6VideoOnDoorClose = false;
     protestSign.visible = false;
     bogostSign.visible = false;
     bogostMask.visible = false;
@@ -2076,6 +2259,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       frontCoverHinge.rotation.y = 0;
       gutterBridge.visible = false;
       bookParts.setDoorVisualState({ prepared: false, closed: false });
+      bookParts.updateAct6Video(false, 0);
       bubbleL.visible = false;
       bubbleR.visible = false;
       root.visible = false;
@@ -2250,6 +2434,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
       } else if (state.mode === 'holding') {
         if (state.openPhase === 'open') {
           bookParts.setDoorVisualState({ prepared: true, closed: false, shutterOpacity: 1 });
+          state.showAct6VideoOnDoorClose = false;
           state.openPhase = 'doorClosing';
           state.openElapsed = 0;
         } else if (
@@ -2262,10 +2447,15 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         ) {
           if (state.openAngle >= -0.05) {
             bookParts.setDoorVisualState({ prepared: true, closed: true });
+            state.showAct6VideoOnDoorClose = false;
             state.openPhase = 'door';
             state.openAngle = 0;
           } else {
             bookParts.setDoorVisualState({ prepared: true, closed: false });
+            state.showAct6VideoOnDoorClose =
+              state.openPhase === 'doorOpen' ||
+              state.openPhase === 'doorOpening' ||
+              state.openPhase === 'waitingImpact';
             state.openPhase = 'doorClosing';
             state.openElapsed = 0.36;
           }
@@ -2314,6 +2504,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
           state.openElapsed = 0;
         } else if (state.openPhase === 'open') {
           bookParts.setDoorVisualState({ prepared: true, closed: false });
+          state.showAct6VideoOnDoorClose = false;
           state.openPhase = 'doorClosing';
           state.openElapsed = 0;
         } else if (state.openPhase === 'closed' || state.openPhase === 'closing') {
@@ -2366,6 +2557,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
   }
 
   function setMode(mode, { instant = false, signMode, rightSignMode, grasshopperMode, props } = {}) {
+    bookParts.resetAct6Video();
     if (instant || !idleCarrierTarget || grasshopperMode !== 'idle') meadowWalkTime = 0;
     idleCarrierTarget = grasshopperMode === 'idle' ? 1 : 0;
     idleCarrierFrom = instant ? idleCarrierTarget : idleCarrierBlend;
@@ -3018,6 +3210,7 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         } else {
           if (state.targetAct === 4 || state.targetAct === 5) {
             bookParts.setDoorVisualState({ prepared: true, closed: false, shutterOpacity: 1 });
+            state.showAct6VideoOnDoorClose = false;
             state.openPhase = 'doorClosing';
             state.openElapsed = 0;
           } else {
@@ -3541,6 +3734,23 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         }
       }
 
+      // Act 6 right-page embedded video visibility & knockdown fade
+      const isAct6VideoPhase =
+        state.openPhase === 'doorOpening' ||
+        state.openPhase === 'doorOpen' ||
+        (state.openPhase === 'doorClosing' && state.showAct6VideoOnDoorClose) ||
+        state.openPhase === 'waitingImpact';
+      const isAct6VideoTransition =
+        state.openPhase === 'knockingDown' || state.openPhase === 'risingFromFallen';
+      if (isAct6VideoPhase) {
+        bookParts.updateAct6Video(true, 1);
+      } else if (isAct6VideoTransition) {
+        const videoReveal = 1 - smoothstep(0.15, 0.85, state.fallAmount);
+        bookParts.updateAct6Video(videoReveal > 0.002, videoReveal);
+      } else {
+        bookParts.updateAct6Video(false, 0);
+      }
+
       // Apply declarative per-act prop overrides (single-stage, no second-stage trailing drift!)
       const isSteadyNonFallen =
         state.mode === 'holding' &&
@@ -4007,10 +4217,14 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
         state.openPhase = 'closed';
         state.openAngle = 0;
         frontCoverHinge.rotation.y = 0;
+        bookParts.updateAct6Video(false, 0);
         root.visible = false;
         state.grassPushL.set(0, -999, 0, 0);
         state.grassPushR.set(0, -999, 0, 0);
       }
+    }
+    if (state.mode !== 'holding') {
+      bookParts.updateAct6Video(false, 0);
     }
   }
 
@@ -4039,6 +4253,9 @@ export async function createBookAct(grasshopperAssets, heroWorldScale, onCarrier
     isFallen: () => state.mode === 'holding' && state.openPhase === 'fallen',
     isActive: () => state.mode === 'entering' || state.mode === 'holding',
     isOpen: () => state.mode === 'holding' && (state.openPhase === 'open' || state.openPhase === 'doorOpen' || state.openPhase === 'fallen' || (state.openPhase === 'opening' && state.openElapsed >= 1.26) || (state.openPhase === 'doorOpening' && state.openElapsed >= 1.34)),
+    playAct6Video: bookParts.playAct6Video,
+    resetAct6Video: bookParts.resetAct6Video,
+    isAct6VideoPlaying: bookParts.isAct6VideoPlaying,
     update,
   };
 }
